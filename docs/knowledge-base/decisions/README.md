@@ -23,3 +23,4 @@ Rules:
 - [0010-card-dues-budget-summary-trends.md](./0010-card-dues-budget-summary-trends.md) — "Paid with credit card" checkbox; tappable card chip that records bill payments on their date; one shared budget summary; new Trends cards.
 - [0011-google-profile-photo-host.md](./0011-google-profile-photo-host.md) — Allow loading the user's Google profile photo from `https://*.googleusercontent.com`; other hosts fall back to the initial.
 - [0012-money-groups-take-home-card-matching.md](./0012-money-groups-take-home-card-matching.md) — Needs/wants/commitment/savings kinds, spending = needs + wants, refunds and money from savings, take-home presets, card bill matching, backup v7 (D12).
+- [0013-sms-transaction-import.md](./0013-sms-transaction-import.md) — Read-only SMS import with `READ_SMS`: approval before any entry, reconciliation with entries already added, automatic duplicate handling; legacy SMS keys reused (D13, supersedes the SMS removal in D5).

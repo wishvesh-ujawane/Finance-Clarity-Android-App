@@ -18,6 +18,7 @@ Use [`../_templates/feature.md`](../_templates/feature.md) for new entries.
 - [money-groups-and-plans.md](./money-groups-and-plans.md) — Needs/wants/commitments/savings, take-home budget presets, card bill matching, Today card, bulk move, redo monthly review (D12).
 - [security.md](./security.md) — PIN + biometric lock.
 - [settings.md](./settings.md) — settings landing page.
+- [sms-import.md](./sms-import.md) — read-only SMS import: sync, approve or edit, ignore, match entries already added, skip duplicates (D13).
 - [backup-restore.md](./backup-restore.md) — Google Drive backup / restore, CSV import / export.
 - [onboarding.md](./onboarding.md) — intro carousel + auth + restore-choice flow.
 - [changelog.md](./changelog.md) — What's New release notes screen.

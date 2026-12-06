@@ -54,7 +54,7 @@ Do not create new top-level project documents on your own. Add one only when the
 5. **Do not rewrite.** Refactor in small steps that preserve behavior. No big-bang reorganizations (ARCHITECTURE §7.2).
 6. **Add no unnecessary dependencies.** See §6.
 7. **Never expose secrets.** See §9.
-8. **Stay in scope.** Never add features listed as out of scope in PRD §13, including SMS, a backend, sync, AI, bank linking, multiple currencies, analytics, or iOS.
+8. **Stay in scope.** Never add features listed as out of scope in PRD §13, including a backend, sync, AI, bank linking, multiple currencies, analytics, or iOS.
 9. **Ask when you are unsure.** For ambiguous requirements, pending owner decisions, or changes with more than one reasonable approach, stop and ask. Do not guess.
 10. **Plan first for non-trivial work.** Present a short plan with the files affected, the risks, and how you will validate it. Wait for approval before you implement.
 
@@ -184,7 +184,7 @@ Follow ARCHITECTURE §14, API §4 and §12, and DESIGN §8.
 - **Crashlytics:** send scrubbed payloads only, and never set a user ID from the Google email.
 - **The PIN** is stored only as a salted hash. Never store, log, or export the PIN or its hash.
 - **OAuth tokens** are managed by the plugin and held in memory only. Never write them to app storage or logs (API §3.4).
-- **Use least privilege:** Google scopes stay `profile`, `email`, and `drive.file` (API §3.4). Do not add Android permissions. `READ_SMS` is being removed and must never be added back.
+- **Use least privilege:** Google scopes stay `profile`, `email`, and `drive.file` (API §3.4). Do not add Android permissions. `READ_SMS` is allowed only for the read-only SMS import (ADR 0013); never add other SMS permissions (send, receive, write).
 - **Keep** `android:allowBackup="false"`.
 - **Never render** user or imported data as raw HTML. Escape CSV cells that start with `=`, `+`, `-`, or `@`.
 - **Treat imported files** (backup JSON, CSV) as untrusted: check size limits, validate the schema, check the version, show a preview, and require explicit confirmation.
@@ -209,7 +209,7 @@ Follow ARCHITECTURE §14, API §4 and §12, and DESIGN §8.
   - tests for both;
   - an ADR and owner approval.
 - **Migrations must never leave data the current code cannot read.** Google Play cannot roll back an app.
-- **Keep old backups restorable.** Keep legacy SMS keys readable, and never use them to reactivate SMS features.
+- **Keep old backups restorable.** SMS keys keep their existing names and shapes so older backups still restore (SMS import, ADR 0013).
 - **Do not store derived totals.** Compute them with memoized domain selectors.
 - **Recurring generation** must follow the invariants in DATABASE §6.3: an occurrence key, a forward-only cursor, short-month clamping, skipped paused months, and no duplicates.
 

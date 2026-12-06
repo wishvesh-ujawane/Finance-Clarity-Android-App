@@ -21,7 +21,7 @@ Labels used in this document:
 
 Fiscal Focus has **no first-party API, no backend, and no server endpoints** (PRD §10, ARCHITECTURE §5). The app talks to four kinds of interfaces:
 
-1. **Internal contracts:** React context actions, the storage layer, and platform adapters, all inside one Android WebView.
+1. **Internal contracts:** React context actions, the storage layer, and platform adapters (including the read-only SMS inbox, §6.9), all inside one Android WebView.
 2. **One remote API:** Google Drive REST v3, used for optional backups. Google Sign-In authorizes it.
 3. **No diagnostics SDK.** Firebase Crashlytics was removed on 2026-11-12 (D9).
 4. **User-started device intents:** the share sheet, email, and WhatsApp.
@@ -45,7 +45,7 @@ Only these destinations are allowed. Adding one needs an ADR and owner approval 
 | Firebase Crashlytics endpoints | Crash diagnostics | **Removed 2026-11-12 (D9).** The app sends no diagnostics |
 | `fonts.googleapis.com`, `fonts.gstatic.com` | Runtime web fonts | **Removed 2026-11-12 (DESIGN G7).** Fonts are bundled locally |
 
-The app never calls bank, payment, SMS, analytics, advertising, remote-config, or AI services (PRD §13).
+The app never calls bank, payment, SMS network, analytics, advertising, remote-config, or AI services (PRD §13). SMS are read on the device only, through the local `SmsInbox` plugin (§6.9, D13); reading them makes no network call.
 
 ### 1.2 Principles
 
@@ -54,9 +54,9 @@ The app never calls bank, payment, SMS, analytics, advertising, remote-config, o
 | P1 | **Offline first.** No core feature waits on the network | PRD §12 |
 | P2 | **Typed results at boundaries.** Storage and platform adapters return `ok` or `error` values. They never throw to the UI | ARCHITECTURE §10.2, §14.1 |
 | P3 | **Persist first.** Validate, apply domain rules, write storage, then update React state only if the write succeeded | ARCHITECTURE §6.2 |
-| P4 | **Least privilege.** Drive scope is `drive.file`. The app adds no new Android permissions | ARCHITECTURE §9.3, §15.3 |
+| P4 | **Least privilege.** Drive scope is `drive.file`. The only Android permission added since the MVP baseline is `READ_SMS`, for the read-only SMS import (ADR-0013); no other permission is added | ARCHITECTURE §9.3, §15.3 |
 | P5 | **No secrets in the client.** The client needs none | ARCHITECTURE §13.3 |
-| P6 | **Single-flight and idempotent** background work: backup, restore, recurring processing, and CSV import | ARCHITECTURE §14.3 |
+| P6 | **Single-flight and idempotent** background work: backup, restore, recurring processing, CSV import, and SMS sync | ARCHITECTURE §14.3 |
 | P7 | **Untrusted input is validated** at every boundary by the shared entity type guards | DATABASE §6.1 |
 | P8 | **No sensitive data in logs or diagnostics** | DATABASE §9 |
 
@@ -66,7 +66,8 @@ The app never calls bank, payment, SMS, analytics, advertising, remote-config, o
 
 | Caller | Interface | Callee | Transport |
 |---|---|---|---|
-| Pages and components | Context hooks: `useFinance`, `useSecurity`, `useBackup`, `useMonthEndReview`, `useFab` | Contexts | In-process function calls |
+| Pages and components | Context hooks: `useFinance`, `useSecurity`, `useBackup`, `useMonthEndReview`, `useFab`, `useSmsImport` | Contexts | In-process function calls |
+| `SmsImportContext` | `sms-inbox` adapter (`lib/platform/sms-inbox.ts`), SMS domain (`lib/domain/sms/`), `FinanceContext` SMS actions | Local `SmsInbox` plugin (read-only), `FinanceContext` | Capacitor bridge and in-process calls |
 | `FinanceContext` | Storage layer (`writeFinanceData`, reads) | `localStorage` | Synchronous, in-process |
 | `SecurityContext` | Security storage, biometric adapter, screen-security adapter | `localStorage`, native plugins | In-process and Capacitor bridge |
 | `BackupContext` | `googleAuth` and `googleDrive` adapters, backup codec (`lib/backup.ts`) | Google Sign-In, Drive REST v3 | HTTPS with a bearer token |
@@ -139,6 +140,7 @@ Client-side checks protect the user experience and data integrity. **They are no
 | Connect Google | ✗ | ✓ | — | ✗ ("You're offline") |
 | Backup now, check, or restore | ✗ | ✗ (prompt to connect) | ✓ | ✗ (explain it is unavailable) |
 | Auto-backup | ✗ | ✗ | ✓ if the conditions in §9.2 are met | Skipped silently |
+| SMS sync (manual or automatic) | ✗ | ✓ if SMS access is granted | ✓ if SMS access is granted | ✓ (no network needed) |
 | Forgotten-PIN reset | ✓ after warning | ✓ | ✓ | ✓ |
 
 ---
@@ -168,6 +170,8 @@ Existing shapes must converge on this envelope (**MVP-cleanup**):
 | `MigrationResult` and `FinanceReadResult`: `{ ok: false, error }` | `lib/storage/migrations.ts`, `lib/storage/finance-read.ts` | Uses `error` where the envelope uses `code`; `App` maps them to startup messages |
 | `FinanceWriteResult`: `{ ok: false, message }` | `FinanceContext` | Has no code |
 | `ScreenSecurityResult`: `{ ok: false, reason: 'unsupported' \| 'failed' }` | `lib/screen-security.ts` | Uses `reason` where the envelope uses `code` |
+| `SmsReadResult`: `{ ok: false, error: 'unsupported' \| 'permission' \| 'failed' }` | `lib/platform/sms-inbox.ts` | Uses `error` where the envelope uses `code`; no `message` |
+| `SmsSyncResult`: `{ ok: false, error: 'busy' \| 'unsupported' \| 'permission' \| 'read-failed' \| 'storage', message }` | `SmsImportContext` | Uses `error` where the envelope uses `code` |
 | `ValidationResult`: `{ ok: false, reason, errors[] }` | `lib/backup.ts` | Uses `reason` and `errors` |
 | `Promise<boolean>` | `SecurityContext` actions, biometric adapter | Has no reason at all |
 | Thrown `DriveError` and `Error` | `googleDrive`, `googleAuth`, `BackupContext` | Throws instead of returning a value |
@@ -183,14 +187,16 @@ The categories come from ARCHITECTURE §14.2. The codes are **Proposed**.
 | `persistence` | `storage.quota`, `storage.unavailable` | Storage | After the user acts | Yes, code only |
 | `corrupt_data` | `storage.corrupt` (with key name), `backup.invalid_shape`, `backup.invalid_data`, `backup.migration_failed`, `csv.missing_columns` | Storage, backup, CSV | No | Yes, code and key name only |
 | `version` | `backup.newer_version` | Backup | No ("Update the app") | No |
-| `capability` | `platform.unsupported`, `biometric.unavailable`, `biometric.not_enrolled` | Platform | No | No |
-| `authorization` | `auth.cancelled`, `auth.expired`, `auth.permission_removed`, `auth.wrong_pin`, `auth.cooldown` | Platform, Security | User reconnects, retries, or waits | Yes, code only (except `auth.cancelled` and `auth.wrong_pin`) |
+| `capability` | `platform.unsupported`, `biometric.unavailable`, `biometric.not_enrolled`, `sms.read_failed` | Platform | No (`sms.read_failed`: yes, with **Sync now**) | No |
+| `authorization` | `auth.cancelled`, `auth.expired`, `auth.permission_removed`, `auth.wrong_pin`, `auth.cooldown`, `sms.permission_denied` | Platform, Security | User reconnects, retries, or waits (`sms.permission_denied`: user allows SMS access in Android settings) | Yes, code only (except `auth.cancelled` and `auth.wrong_pin`) |
 | `network` | `net.offline`, `net.timeout`, `net.rate_limited`, `net.server` | Drive | Yes (§9.3) | Yes, code only |
 | `remote_state` | `drive.not_found`, `drive.quota_exceeded`, `backup.would_shrink`, `backup.remote_unreadable`, `backup.snapshot_failed` | Drive, backup | No; needs user action or confirmation | Yes, code only |
 | `export` | `export.share_failed`, `export.write_failed` | Platform | Yes | Yes, code only |
 | `unexpected` | `unexpected` | Any | Reload | Yes, scrubbed stack |
 
 A user cancelling (for example closing the Google account picker or the share sheet) is **not an error**. Return to idle without showing an error.
+
+**SMS sync errors (Existing shape, D13).** `SmsSyncResult.error` maps to the taxonomy as follows: `unsupported` → `platform.unsupported`; `permission` → `sms.permission_denied`; `read-failed` → `sms.read_failed`; `storage` → `storage.quota` or `storage.unavailable` (nothing saved). `busy` is not an error: a sync is already running. Closing the Android SMS permission dialog is a cancellation, not an error. The app sends no diagnostics (D9), so the "Sent to diagnostics" column does not apply.
 
 ### 4.3 Validation conventions
 
@@ -201,6 +207,8 @@ A user cancelling (for example closing the Google account picker or the share sh
 | Backup file (Drive download) | `validateBackup`: shape, version, then migrate, then validate every record | Refuse the whole file. Local data is unchanged |
 | CSV file | Size of 5 MB or less, then required headers, then per-row rules, then a duplicate plan | Reject the file, or show a preview that counts invalid rows by line number |
 | Plugin results | Check the capability, then narrow `unknown` results | `platform.unsupported` or a mapped error |
+| SMS inbox read | `isValidSmsMessage` on every plugin item; then the pure parser reads only bank or masked-account SMS (§6.9) | Invalid items are dropped; unreadable SMS are skipped. Nothing is saved as an entry without approval |
+| SMS import state at startup | `isValidParsedSms` (`lib/storage/schemas.ts`) for `sms-pending` and `sms-linked`, plus shape checks for `sms-dismissed` and `sms-last-scan` | Quarantine like other keys (DATABASE §4.11) |
 | Drive responses | Check the HTTP status, then parse JSON as `unknown` and narrow the fields used (`id`, `name`, `modifiedTime`, `size`, `appProperties`) | Mapped error (§6.2.5) |
 
 Rules:
@@ -231,6 +239,8 @@ Rules:
 | Auto-backup | A running flag, the hash skip, and the rules in §9.2 |
 | Recurring processing | Single-flight. The occurrence key `(recurringRuleId, recurringMonth)` makes it idempotent |
 | CSV import | One all-or-nothing `importTransactions` commit. The duplicate plan makes a re-import add nothing new |
+| SMS sync | Single-flight (a second call returns `busy`). Fingerprints, references, and the duplicate rules in §6.9 make a re-read add nothing new. Auto sync runs at most once per 5 minutes |
+| SMS approve, ignore, link, undo | One `writeFinanceData` call each; one entry is tied to at most one SMS |
 | Submit buttons | Go busy at once and ignore repeated taps |
 
 ---
@@ -246,7 +256,7 @@ Rules:
 | `prepareStorage()` | — | `{ ok: true, load }` with the finance data and a quarantine report | `{ ok: false, problem }`: `unavailable`, `storage-full`, `newer-version`, `migration-failed`, or `unpreserved` (with the load) | Runs at startup before any provider mounts: migrations first, then the finance read (ARCHITECTURE §6.1). `App` shows a full-screen explanation for any problem |
 | `runLocalMigrations()` | Registered steps | `{ ok: true, version, applied }` | `{ ok: false, error, version? }`: `unavailable`, `quota`, `invalid-version`, `newer-version`, `migration-failed` | Ordered, forward-only, idempotent. Each step writes its data and then `storage-version` in one rolled-back unit (DATABASE §10.1) |
 | `readFinanceData({ quarantine })` | Whether to copy invalid raw text to quarantine (default yes) | `{ ok: true, data, quarantined }`. Each report has `key`, `invalidCount` (`null` if the whole key was unreadable), and `preserved` | `{ ok: false, error: 'unavailable' }` | Uses the shared entity validators (`lib/storage/schemas.ts`). An identical quarantine copy is not saved twice. Backup building reads with `quarantine: false` |
-| `writeFinanceData(changes)` | A partial map of finance keys to values | `{ ok: true }` | `storage.quota` or `storage.unavailable`. Every key is rolled back | Fixed write order: categories, transactions, reconciliations, recurring, budgets, savingsGoal (DATABASE §7.3) |
+| `writeFinanceData(changes)` | A partial map of finance keys to values | `{ ok: true }` | `storage.quota` or `storage.unavailable`. Every key is rolled back | Fixed write order: categories, transactions, smsPending, smsLinked, smsDismissed, smsLastScan, reconciliations, recurring, budgets, budgetPlans, savingsGoal (DATABASE §7.3) |
 | `writeStorageEntries(entries)` | Ordered `[key, value]` pairs. `undefined` removes the key | `{ ok: true }` | As above | Snapshots, writes, and rolls back in reverse order |
 | Apply restore (`applyBackup`) | A validated backup | `{ ok: true, counts }` | The `StorageWriteResult` failure. Every key is rolled back | Uses `writeStorageEntries`. `BackupContext` shows the failure message and does not reload |
 
@@ -275,12 +285,18 @@ Storage keys are frozen. The full catalogue is in DATABASE §3.
 | `recategorizeTransactions` | `ids`, `categoryId` (D12) | `{ ok: true }`; moves the entries in one write | Missing or inactive or system category; an expense to an income category; a card purchase to savings; a bill payment or reconciliation entry selected; or a storage failure |
 | `reloadFromStorage` | — (used after a restore) | State is re-read | If storage can't be read, state is unchanged and `storageError` is set |
 | `processRecurring` | — (called by `App.tsx` after unlock and on resume) | `{ ok: true, count }` — occurrences added | `{ ok: false, message }` and `storageError`; nothing is saved and cursors do not move |
+| `applySmsSync` | `incoming` (SMS read by the adapter), `scanStartedAt` (epoch ms) (D13) | `{ ok: true, counts: { added, matched, duplicates } }`. In one write: new SMS go to pending, sure matches are linked to existing entries, duplicates go to the ignored list, handled SMS older than 90 days are dropped, and the last-sync time is saved. **No entry is created** | `{ ok: false, message }`. Nothing is saved, and the last-sync time does not move |
+| `approveSms` | `fingerprints` | `{ ok: true, count }`. Adds one entry per SMS with the suggested category (fallback `other` or `other-income` if missing, inactive, or not fitting) and marks the SMS `added` | `{ ok: false, message }`, including a card bill payment above the unpaid card amount. Nothing is saved |
+| `approveSmsWithEdits` | `fingerprint`, the corrected entry from the entry sheet | `{ ok: true }` (`FinanceWriteResult`) | As `addTransaction`. Nothing is saved |
+| `ignoreSms` | `fingerprints` | `{ ok: true }`. The SMS leave the review list and their fingerprints go to the ignored list for good | Storage failure |
+| `linkSmsToTransaction` | `fingerprint`, `transactionId` ("Same entry") | `{ ok: true }`. Sets the entry's `sourceSmsFingerprint` and marks the SMS `matched` | The SMS is no longer pending, the entry was deleted or is already tied to an SMS, or a storage failure. Nothing is changed |
+| `unlinkSms` | `fingerprint` ("Undo") | `{ ok: true }`. Clears the entry's `sourceSmsFingerprint` and returns the SMS to the review list | Refused for SMS added as new entries (edit or delete the entry instead), or a storage failure |
 
-**Read API (selectors).** `getMonthSummary`, `getTotalIncome`, `getTotalExpenses` (spending: needs + wants, D12), `getTotalSavings`, `getTotalCommitments`, `getTotalDayToDay`, `getGroupTotals`, `getCarryForward`, `getNetBalanceToDate`, `getCumulativeNetBalanceThroughEndOf`, `getOutstandingCardBalance`, `getOutstandingCardBalanceAtEndOf`, `getCardBillPaymentsIn`, `getCardBillPaymentsAfter`, `getCardBillPaymentLimit`, `getExpectedBankBalanceAtEndOf`, `getSavingsBalanceAtEndOf`, `getBudgetBreakdown`, `getSpentForCategory`, `getReconciliationFor`, `getTakeHome`, `suggestTakeHome`, plus `budgetPlans` and `categoryKinds`. Each PRD §6 metric has **exactly one** implementation. Pages never re-sum transactions; pages that call `lib/domain` directly pass `categoryKinds` so refunds, withdrawals, and user savings categories are classified the same way everywhere.
+**Read API (selectors).** `getMonthSummary`, `getTotalIncome`, `getTotalExpenses` (spending: needs + wants, D12), `getTotalSavings`, `getTotalCommitments`, `getTotalDayToDay`, `getGroupTotals`, `getCarryForward`, `getNetBalanceToDate`, `getCumulativeNetBalanceThroughEndOf`, `getOutstandingCardBalance`, `getOutstandingCardBalanceAtEndOf`, `getCardBillPaymentsIn`, `getCardBillPaymentsAfter`, `getCardBillPaymentLimit`, `getExpectedBankBalanceAtEndOf`, `getSavingsBalanceAtEndOf`, `getBudgetBreakdown`, `getSpentForCategory`, `getReconciliationFor`, `getTakeHome`, `suggestTakeHome`, plus `budgetPlans`, `categoryKinds`, and the SMS import state `pendingSms`, `linkedSms`, and `smsLastScan` (D13). Each PRD §6 metric has **exactly one** implementation. Pages never re-sum transactions; pages that call `lib/domain` directly pass `categoryKinds` so refunds, withdrawals, and user savings categories are classified the same way everywhere.
 
 `getBudgetBreakdown(month)` returns the shared budget summary (`lib/domain/budgets.ts` `budgetSummary`) used by both Budgets and Analysis: `needs`, `wants`, `commitments`, and `savings` (D12), each with `limit`, `spent` (against budgeted categories), `unbudgeted` (amounts in that group's categories without a budget, net of refunds), and `count`. `getGroupTotals(month)` returns the same four groups for all entries. `getCardBillPaymentLimit(date)` is the smaller of the amount unpaid on `date` and the amount unpaid now, so a bill payment recorded on a later date is never recorded again at month end.
 
-**UI state.** `openSheet(mode?, { date? })` (modes `expense`, `income`, `save`, `refund`, `withdrawal`), `openEditSheet`, `closeSheet`, `openBudgetSheet`, and `openCardSheet` / `closeCardSheet` (the card sheet is mounted once in `App.tsx`, D12).
+**UI state.** `openSheet(mode?, { date? })` (modes `expense`, `income`, `save`, `refund`, `withdrawal`), `openEditSheet`, `closeSheet`, `openBudgetSheet`, and `openCardSheet` / `closeCardSheet` (the card sheet is mounted once in `App.tsx`, D12). `openSmsReviewSheet(fingerprint)` opens the entry sheet in "Review bank SMS" mode, prefilled from a pending SMS; `smsDraft` holds that SMS while the sheet is open (D13).
 
 **Signals.** `lastChangedAt` is bumped on every mutation and drives the auto-backup debounce. `storageError` is set when a background save fails (for example during recurring generation).
 
@@ -316,6 +332,7 @@ Status values are `idle`, `signing-in`, `checking`, `backing-up`, `restoring`, a
 |---|---|
 | `MonthEndReviewContext` | `pendingMonth`, `pendingState`, `isOpen`, `open`, `dismiss`, `skip`, `complete`, `suppressAutoOpen`. It writes only `financial-clarity:month-end-review:<YYYY-MM>`. Never shown over the lock screen, onboarding, or an open sheet |
 | `FabContext` | `fabAction`, `setFabAction`. UI registration only, with no persistence |
+| `SmsImportContext` (`useSmsImport`, D13) | `permission` (`unknown`, `granted`, `prompt`, `denied`, `unsupported`), `isSyncing`, `lastError`, `refreshPermission()`, `allowSmsAccess()` (asks once, then syncs if granted), `openAppSettings()`, `syncNow()` → `{ ok: true, counts }` or `{ ok: false, error: 'busy' \| 'unsupported' \| 'permission' \| 'read-failed' \| 'storage', message }`, and `autoSync()` → the same result, or `null` when skipped. Mounted inside `FinanceProvider` in `App.tsx`. It writes nothing itself; it saves through `FinanceContext.applySmsSync`. `App.tsx` calls `autoSync` after unlock and on every return to the foreground |
 
 ### 5.6 Platform adapters
 
@@ -327,6 +344,7 @@ Every adapter checks that its capability exists. In the browser it returns `plat
 | `googleDrive` | `findOrCreateBackupFolder`, `findBackupFile`, `downloadBackup`, `uploadBackup`, `uploadSnapshot` | Same calls over HTTPS |
 | `biometric` | `getBiometricAvailability`, `verifyBiometric`, `addBiometryChangeListener`, `openBiometricEnrollmentSettings` | Reports "not available" |
 | `screen-security` | `setScreenSecure(enabled)` | `unsupported` |
+| `sms-inbox` (D13, §6.9) | `checkSmsPermission`, `requestSmsPermission`, `readSmsInbox(sinceMs)`, `openSmsAppSettings` | `unsupported` |
 | Export | `exportCsvFile(filename, csv)`, Analysis PNG share | Browser download |
 | Feedback | Open `mailto:` or `https://wa.me/<number>?text=` | Opens a new tab or the mail client |
 | App lifecycle | `appStateChange` and back-button listeners | Listener unavailable; ignored |
@@ -395,7 +413,7 @@ These values are private to the app and limited to 124 bytes per key and value i
 | `exportedAt` | ISO-8601 UTC time |
 | `devicePlatform`, `deviceModel` | Platform and a shortened user-agent string |
 | `countTransactions`, `countCategories`, `countBudgets`, `countRecurring`, `countSavings` | Integer strings |
-| `countPendingSms`, `countDismissedSms`, `countLinkedSms` | Legacy integer strings, kept for compatibility |
+| `countPendingSms`, `countDismissedSms`, `countLinkedSms` | Integer strings for the SMS block, active again since D13 |
 
 `appProperties` must never contain amounts, notes, merchants, category names, or emails.
 
@@ -425,14 +443,14 @@ Drive error bodies contain `error.code`, `error.message`, and `error.errors[0].r
 | `appVersion` | string | The app's build version (`package.json` → Vite `__APP_VERSION__`) since 2026-11-12. Older backups say `1.0.0` |
 | `exportedAt` | ISO-8601 UTC | — |
 | `device` | `{ platform, model?, osVersion? }` | Not used for any decision |
-| `counts` | Integer counts per collection, plus legacy SMS counts | Used for the preview and the shrink guard |
+| `counts` | Integer counts per collection, plus SMS counts | Used for the preview and the shrink guard |
 | `data.transactions` | Array of transactions | Each one passes `isValidTransaction` |
 | `data.categories` | Array | `isValidCategory` |
 | `data.budgets` | Array | `isValidBudget` |
 | `data.recurringExpenses` | Array | `isValidRecurring` |
 | `data.savingsGoal` | Object or `null` | `isValidSavingsGoal` |
 | `data.budgetPlans` | Array (v7+) | `isValidBudgetPlan`. A v6 backup upgrades with `[]` |
-| `data.sms` | Legacy block | Must be present and well formed. It **never** reactivates SMS features |
+| `data.sms` | SMS import block: pending SMS, handled (linked) SMS, ignored fingerprints, last sync time | Must be present and well formed. Active again since D13 with the same shape; the optional `linkKind` field needs no schema version change (DATABASE §4.11). Restoring it restores the review list |
 
 Versioning follows DATABASE §10.2: v1 → v2 → v3 → v4 → v5 → v6 → v7 step by step. The data-block hash is SHA-256 of the serialized `data` block, ignoring `exportedAt`. Auto-backup uses it to skip unchanged data.
 
@@ -492,6 +510,36 @@ The owner decided to remove crash reporting. The `@capacitor-firebase/app` and `
 
 These open only when the user taps them. The prefilled text is static, and the app attaches no data automatically. The support email and WhatsApp number are public contact details, not secrets.
 
+### 6.9 SMS inbox (read-only, D13)
+
+**Approved 2026-12-06 (D13, [ADR-0013](knowledge-base/decisions/0013-sms-transaction-import.md)).** A local Capacitor plugin reads bank SMS on the device. No network call, npm dependency, or OAuth scope is added.
+
+**Native plugin** `SmsInbox` (`android/app/src/main/java/com/bytetobrain/fiscalfocus/SmsInboxPlugin.java`, registered in `MainActivity.java`):
+
+| Method | Input | Result | Errors |
+|---|---|---|---|
+| `checkPermissions` / `requestPermissions` | — | `{ sms: 'granted' \| 'prompt' \| 'prompt-with-rationale' \| 'denied' }` (Capacitor built-ins; permission alias `sms` = `READ_SMS`) | — |
+| `readInbox` | `{ sinceMs, limit }` | `{ messages: [{ id, sender, body, timestamp }] }`: inbox SMS with date ≥ `sinceMs`, newest first, at most `limit` (the adapter sends 5000). Runs on a background thread | `PERMISSION_DENIED`, `QUERY_FAILED`, `INVALID_ARGUMENT` |
+| `openAppSettings` | — | Opens this app's page in Android settings | — |
+
+The plugin queries `Telephony.Sms.Inbox` only. It never sends, deletes, or changes SMS, and never logs SMS content.
+
+**Platform adapter** `lib/platform/sms-inbox.ts` (the only caller of the plugin; never throws):
+
+| Function | Result | Browser |
+|---|---|---|
+| `checkSmsPermission()` / `requestSmsPermission()` | `'granted' \| 'prompt' \| 'denied' \| 'unsupported'` | `'unsupported'` |
+| `readSmsInbox(sinceMs)` | `{ ok: true, messages }` or `{ ok: false, error: 'unsupported' \| 'permission' \| 'failed' }`. 30 s timeout. Items that fail `isValidSmsMessage` are dropped | `{ ok: false, error: 'unsupported' }` |
+| `openSmsAppSettings()` | `{ ok: boolean }` | `{ ok: false }` |
+
+**Sync window.** The first sync reads the last 30 days. Later syncs read from 2 days before the start of the last saved sync, so late-arriving SMS are not missed; the duplicate rules skip SMS already handled.
+
+**Parsing (pure, `lib/domain/sms/`).** SMS from known bank and card sender headers are read; DLT prefixes (`AX-`) and suffixes (`-S`) are removed first. SMS from an unlisted business header (5–9 letters or digits, at least 3 letters, never a phone number) are read only when the text names a masked account or card. OTPs, declined or failed payments, future debits, money requests, offers, and bill-due reminders are ignored. Each SMS gets a fingerprint: SHA-256 of sender, normalised text, and minute (the same fingerprint text as earlier releases).
+
+**Duplicates (automatic, never shown).** Same fingerprint; same reference and direction; same sender and identical text within 30 minutes; both SMS about one card bill payment (two card-payment SMS with the same amount within 2 days). Duplicate fingerprints go to the ignored list.
+
+**Matching an entry already added.** An SMS is linked to an existing entry (no new entry) when the amount (to the paisa), direction, and payment method fit; the date is within 1 day (3 days for card bill payments); the entry is not already tied to an SMS and is not a savings correction or `_adjustment-*` entry; and exactly one candidate shares a payee word, or exactly one candidate is on the same date. Otherwise, if candidates exist, the SMS stays pending as a possible match. Cash entries never match; card bill payments match only card bill payments; card purchase SMS do not match `bank` entries; bank SMS do not match `credit-card` entries.
+
 ---
 
 ## 7. Pagination and Filtering
@@ -542,6 +590,7 @@ These open only when the user taps them. The prefilled text is static, and the a
 | Manual actions | Buttons go busy and ignore repeated taps |
 | PIN attempts | Cooldown ladder of 30 s, 1 min, 5 min, then 15 min, saved across restarts |
 | Biometric prompt | Up to 3 attempts per prompt (plugin) |
+| SMS auto sync | After unlock and on return to the foreground, at most once every 5 minutes; only while unlocked and only if SMS access was already granted. It never asks for permission |
 
 ### 9.3 Retry policy (Proposed, MVP-cleanup)
 
@@ -583,17 +632,17 @@ Rules:
 
 | Destination | Data | Trigger | User control | Disclosure |
 |---|---|---|---|---|
-| User's own Google Drive | **Full backup with financial data**, unencrypted, plus `appProperties` holding counts and device information | Manual backup, or auto-backup after one successful manual backup | Connect or disconnect, auto-backup toggle | In-app text and the Data safety form |
+| User's own Google Drive | **Full backup with financial data**, unencrypted, plus `appProperties` holding counts and device information. Since D13 the `data.sms` block holds the full text of SMS waiting for review and the records of handled SMS (matched SMS keep their text for undo) | Manual backup, or auto-backup after one successful manual backup | Connect or disconnect, auto-backup toggle | In-app text and the Data safety form (which must declare SMS access) |
 | Google OAuth | Account authentication exchange | Connect or refresh | Connect or disconnect | Data safety form |
 | Google profile-photo host (`*.googleusercontent.com`) | An image request for the user's own photo URL: IP address and standard headers, no referrer, no app data | Settings, Profile, or Backup & Restore shown while signed in | Disconnect Google | Data safety form (with Google sign-in) |
 | Share targets | CSV or PNG the user chose | User taps Share | The user picks the target | CSV is labeled "not a full backup" |
 | Email or WhatsApp | A message the user writes | User taps the feedback option | The user edits or cancels | — |
 
-The project never receives, stores, or sees any of this data (DATABASE §8.1).
+The project never receives, stores, or sees any of this data (DATABASE §8.1). SMS read for import never leave the device except inside the user's own Drive backup.
 
 ### 11.2 Rules
 
-- Never log amounts, notes, merchants, category names, emails, PIN hashes, tokens, Drive file contents, or raw Drive error bodies. This applies to `console.*` in release builds as well.
+- Never log amounts, notes, merchants, category names, emails, PIN hashes, tokens, Drive file contents, raw Drive error bodies, SMS text, or SMS senders. This applies to `console.*` in release builds and to the native `SmsInbox` plugin as well.
 - `lastAutoBackupError` stores an **error category or code only**, never raw server text (DATABASE §4.9).
 - Tokens live only in memory and in the plugin's native store. The app never persists them.
 - Excluded from backups: PIN hash and salt, profile cache, preferences, reconciliations, and review state.
@@ -623,6 +672,9 @@ The project never receives, stores, or sees any of this data (DATABASE §8.1).
 | Local storage full | `QuotaExceededError` | `storage.quota` banner | Unchanged |
 | Plugin missing (browser) | Capability check | `platform.unsupported` explanation | — |
 | Share cancelled or failed | Plugin rejection | A cancel is silent. A failure shows a toast | — |
+| SMS access denied | `permission` from the adapter | SMS import shows steps and "Open Android settings". Auto sync skips silently | Unchanged |
+| SMS read failed or timed out | `failed` from the adapter | "Last sync didn't finish" on the SMS import page; the user taps Sync now | Unchanged; last-sync time not moved |
+| SMS save failed | `writeFinanceData` failure | Manual sync: error on the page. Auto sync: destructive toast. Approve and other actions: error message, nothing saved | Unchanged (rolled back) |
 | Crash reporter failure | Exception inside the adapter | Ignored | — |
 | Unexpected render error | Error boundary | Full-screen message "Your saved data is safe" with Reload | Unchanged |
 
@@ -651,6 +703,8 @@ These gaps are reported here, not fixed. None of them is authorized for implemen
 | G15 | **Resolved 2026-11-12.** Analysis image share failures show a toast | `Analysis.tsx`, `lib/platform/share-image.ts` | §6.6 |
 | G16 | Security actions return `boolean` with no reason | `SecurityContext.tsx` | §5.3 |
 | G17 | **Resolved 2026-11-11.** Every storage key name now lives in `lib/storage/keys.ts`; a unit test fails if another source file contains one | `lib/storage/keys.ts` | §5.1, DATABASE §3 |
+| G18 | Google Play restricts `READ_SMS` (SMS and Call Log permissions policy) to default SMS handlers and a few exceptions. A Play release with it may be rejected and needs a Permissions Declaration Form. The owner accepted the risk (D13); sideloading or a Play build without `READ_SMS` are possible later options, not implemented | `AndroidManifest.xml` | §6.9, ADR-0013 |
+| G19 | The SMS import has not been checked on a device, and the merged release manifest has not been inspected (no Android SDK build in that change). Sender headers of the owner's banks are assumed; unlisted headers rely on the masked-account rule | `SmsInboxPlugin.java`, `lib/domain/sms/banks.ts` | §6.9 |
 
 ---
 

@@ -41,6 +41,7 @@ the core document wins.
 | `/settings/backup` | Backup & restore | Google Drive backup (`drive.file` scope), restore with preview, CSV import/export |
 | `/settings/savings` | Savings goals | Savings targets and contributions |
 | `/settings/changelog` | What's New | Bundled release notes; every user-visible app change adds a dated line without separate approval (AGENTS §13.1) |
+| `/settings/sms-import` | SMS import | Added 2026-12-06 (D13, ADR-0013): read-only `READ_SMS` plugin; Sync now and auto sync on open/resume; To review list with Add selected, Review & edit, Ignore; matches entries already added (Same entry / Add as new, Undo); duplicates skipped on their own. Not yet checked on a device |
 
 Also: onboarding flow, Month-End Review (snapshot, Card bill step, card-aware
 Reconcile that keeps savings separate from the bank balance, Plan ahead budgets,
@@ -50,15 +51,15 @@ confetti), speed-dial FAB, lock screen, storage error screens, Not Found page.
 
 | Layer | Files |
 |---|---|
-| Domain (pure) | `lib/domain/` — `finance-metrics.ts` (every PRD §6 metric), `periods.ts`, `budgets.ts`, `recurring.ts` (pure scheduler), `analysis.ts` |
+| Domain (pure) | `lib/domain/` — `finance-metrics.ts` (every PRD §6 metric), `periods.ts`, `budgets.ts`, `recurring.ts` (pure scheduler), `analysis.ts`, `sms/` (bank senders, SMS parser, category hints, duplicate and match rules; D13) |
 | Storage | `lib/storage/` — `keys.ts` (one key catalogue), `schemas.ts` (type-guard validators), `finance-storage.ts` (persist-first, typed results, rollback), `finance-read.ts`, `local-migrations.ts`, `migrations.ts`, `startup.ts` (storage check, quarantine) |
-| Platform | `lib/platform/share-image.ts`; Google auth/Drive modules still in `lib/` (rename pending, ARCHITECTURE A14) |
-| State | `context/` — `FinanceContext`, `SecurityContext`, `BackupContext`, `MonthEndReviewContext`, `FabContext` |
+| Platform | `lib/platform/share-image.ts`, `lib/platform/sms-inbox.ts` (D13); Google auth/Drive modules still in `lib/` (rename pending, ARCHITECTURE A14) |
+| State | `context/` — `FinanceContext`, `SecurityContext`, `BackupContext`, `MonthEndReviewContext`, `FabContext`, `SmsImportContext` (D13) |
 | Formatting | `lib/format.ts` — compact display, full precision in inputs and confirmations, short format on charts |
 
 ### 2.3 Removed
 
-SMS import (code, plugin, route, `READ_SMS`), Firebase Crashlytics (D9),
+SMS import as removed on 2026-11-11 (code, plugin, route, `READ_SMS`; re-introduced in a new form by D13 on 2026-12-06), Firebase Crashlytics (D9),
 server/DB/API-codegen scaffolds, Replit config, unused UI primitives and
 packages, `date-fns`, `zod`, `react-hook-form`.
 
@@ -87,6 +88,7 @@ packages, `date-fns`, `zod`, `react-hook-form`.
 | 2026-11-14 | Profile page behind a Settings avatar button; Security and Google account moved there; account switch clears the Drive folder cache (PR #32) | DESIGN §5.21, §13.17; [features/profile.md](./knowledge-base/features/profile.md) |
 | 2026-12-06 | D12: needs / wants / commitments / savings; spending = needs + wants; refunds and money from savings; take-home budget presets; card bill matching; Today card; bulk move; redo monthly review; CSV payment method; backup v7; reconciliation rounding (committed as `e328e9c`) | ADR-0012; [features/money-groups-and-plans.md](./knowledge-base/features/money-groups-and-plans.md) |
 | 2026-12-06 | Dashboard redesign in the Fiscal Focus style; budget plan panel folds once budgets are set; refreshed screenshots (`feature/dashboard-redesign`, not pushed) | DESIGN §5.22, §5.25, §13.3; [features/dashboard.md](./knowledge-base/features/dashboard.md) |
+| 2026-12-06 | D13: owner override of D5/FR-10 — read-only SMS import (`READ_SMS`, local `SmsInbox` plugin), approval before any entry, reconciliation with entries already added, automatic duplicates; legacy SMS keys reused (uncommitted) | ADR-0013; [features/sms-import.md](./knowledge-base/features/sms-import.md) |
 
 Full line-by-line history: [knowledge-base/CHANGELOG.md](./knowledge-base/CHANGELOG.md).
 
@@ -102,6 +104,7 @@ Full line-by-line history: [knowledge-base/CHANGELOG.md](./knowledge-base/CHANGE
 - D12: device check of the Today card, card match list, preset chips, and the Select bar at 130% font size and with TalkBack; clean up the owner's CSV history in a separate session (bulk move helps: SIP/Invest → savings categories, Emergency Fund withdrawals → Emergency Fund).
 - PR #32 What's New entry added (2026-11-14). Google's profile-photo host is now an allowed destination ([ADR-0011](./knowledge-base/decisions/0011-google-profile-photo-host.md)); list it with Google sign-in on the Play Data safety form.
 - Dashboard redesign: device check at 320/360/412 px and 130% font size (hero chip top right, Needs attention swipe, ring legend, tiles); decide whether Analysis → Planning savings progress should also count from 1 January (it counts from the target's creation date, so the two screens can differ).
+- D13 SMS import: on-device checks SMS-002–SMS-016 ([testing.md](./testing.md)); sender headers of the owner's banks are assumed (unlisted headers rely on the masked-account rule), so add formats as the owner shares them; code comments cite old section numbers (API.md G20).
 
 ### 4.2 Manual device checks (need a phone, release build, Android SDK)
 
@@ -109,7 +112,8 @@ From [testing.md](./testing.md) "Release verification":
 
 - Airplane-mode add, then restart.
 - Recurring catch-up after the app stays closed across a due date.
-- `gradlew :app:processReleaseMainManifest` shows no `READ_SMS`.
+- `gradlew :app:processReleaseMainManifest` shows `READ_SMS` as the only SMS permission (D13).
+- SMS import on a device or emulator with synthetic SMS (SMS-002–SMS-016).
 - Install over the previous release.
 - 130% font size and keyboard-open forms.
 - TalkBack pass.
@@ -120,7 +124,8 @@ From [testing.md](./testing.md) "Release verification":
 
 ### 4.3 Before Play Store submission
 
-- Privacy policy and Play Data safety form (D9; outside the code).
+- Privacy policy and Play Data safety form (D9; outside the code). The Data safety form must declare SMS access (D13).
+- **Play policy risk (D13):** Google Play restricts `READ_SMS`; a Play release may be rejected and needs a Permissions Declaration Form. The owner accepted the risk. Later options (not implemented): sideload distribution, or a Play build without `READ_SMS`.
 
 ### 4.4 Documented gaps not yet fixed
 

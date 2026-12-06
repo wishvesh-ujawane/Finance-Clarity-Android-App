@@ -53,7 +53,7 @@ The app records and analyzes financial activity. It does not execute payments or
 3. Support monthly planning and savings visibility.
 4. Preserve offline operation and optional cloud connection.
 5. Explain recovery, permissions, and destructive actions clearly.
-6. Prepare an Android release for Google Play without SMS access.
+6. Prepare an Android release for Google Play. SMS access is used only for the approved read-only SMS import (FR-10, D13); it may limit Play approval.
 
 Drive backup is recovery, not live synchronization. Analysis is based on recorded data and local rules, not an external AI service. Forecasts are estimates, not guaranteed balances.
 
@@ -63,6 +63,7 @@ Drive backup is recovery, not live synchronization. Analysis is based on recorde
 |---|---|---|
 | First use | As a new user, I want to begin without an account. | Finish onboarding locally or optionally connect Google and inspect an available backup. |
 | Record activity | As a user, I want to record income, spending, or savings quickly. | Save a valid entry and see affected totals update. |
+| Import bank SMS | As a user, I want my bank SMS turned into entries I approve. | Sync SMS, correct or approve them, and skip SMS for entries already added. |
 | Correct history | As a user, I want to find and correct an entry. | Search/filter transactions, edit them, or confirm deletion. |
 | Manage categories | As a user, I want to stop using an old category without losing history. | Mark it inactive; historical records remain readable. |
 | Budget a month | As a user, I want category limits and spending visibility. | Create/edit budgets, inspect transactions, and copy limits to the next month. |
@@ -177,15 +178,19 @@ Drive backup is recovery, not live synchronization. Analysis is based on recorde
 - Investigate review eligibility, completion, reminders, repeat reconciliation, and adjustment duplication before proposing changes.
 - Do not claim that completed reviews make months immutable.
 
-### FR-10: SMS Removal
+### FR-10: SMS Transaction Import
 
-- **Approved change:** Remove SMS functionality from the application and its active implementation, not merely hide its entry points.
-- Remove SMS screens, scanning/approval flows, parsers, native reader/plugin wiring, SMS permissions, and dedicated runtime dependencies that are no longer used.
-- Keep SMS implementation and planning outside the current product scope. Do not redesign or rebuild it.
-- Preserve existing financial transactions, including those originally created from SMS.
-- Maintain safe handling of older backups without reactivating SMS functionality.
-- Do not silently erase legacy SMS data as part of removal; propose any data purge separately.
-- **Important:** SMS removal alone does not establish Google Play compliance or guarantee approval.
+- **Approved change (owner, 2026-12-06, D13):** Supersedes the earlier "SMS Removal" requirement (D5). The app reads bank SMS on the device and offers them as transactions. Nothing becomes an entry until the user approves it. See [ADR-0013](knowledge-base/decisions/0013-sms-transaction-import.md).
+- **Permission:** Android `READ_SMS` only, read-only. The app never sends, deletes, or changes SMS. Access is asked for only when the user taps **Allow SMS access**. If access is denied, the app explains how to allow it in Android settings, and manual entry keeps working.
+- **Which SMS:** Debit and credit SMS from known bank and card sender headers (for example HDFC, SBI, ICICI, Standard Chartered, Bank of Maharashtra, Bank of Baroda, IndusInd, HSBC, and other large Indian banks). SMS from an unlisted business header are read only when the text names a masked account or card (for example `A/c XX1234`). SMS from phone numbers are never read. OTPs, declined or failed payments, future debits, money requests, offers, and bill-due reminders are ignored.
+- **Sync:** **Sync now** on Settings → SMS import reads new SMS. The app also syncs on its own after unlock and each time it returns to the foreground (at most once every 5 minutes), only if access was already granted. Automatic sync never asks for permission and never runs while the app is locked. The first sync reads the last 30 days.
+- **Approval:** New SMS are listed under **To review**. The user can add selected SMS with the suggested category, open one in the entry sheet to correct it before saving (**Review & edit**), or **Ignore** it for good (with confirmation).
+- **Reconciliation:** An SMS that clearly matches an entry the user already added (same amount, direction, compatible payment method, close date, and the same payee or the only entry on that date) is linked to that entry. No new entry is made. When the match is not certain, the review shows "Looks like … that you already added" with **Same entry** and **Add as new**. The user can undo a match.
+- **Duplicates:** The same SMS read twice, two SMS with the same reference, the same text from the same sender within 30 minutes, and both SMS about one card bill payment (for example the bank or CRED debit and the card issuer's thank-you) are skipped on their own and never shown.
+- **Card SMS:** Card purchase SMS become card purchases (D11). Card bill payment SMS become card bill payments and may not exceed the outstanding card amount. Refund SMS become refunds (D12).
+- Every SMS action is saved before the screen changes; a failed save changes nothing and says so.
+- Preserve existing financial transactions, including those originally created from SMS, and keep older backups restorable.
+- **Important:** Google Play restricts `READ_SMS` to a small set of app types. A Play release with this permission may be rejected and needs a Permissions Declaration Form. The owner accepted this risk.
 
 ### FR-11: Backup, Restore, and Export
 
@@ -247,10 +252,11 @@ Use shared financial helpers and consistent period boundaries. Do not introduce 
 | Security | PIN, biometrics, locking |
 | Backup and Restore | Drive recovery and CSV exchange |
 | Month-End Review | Existing review plus the approved card-bill and reconcile changes (D8); other changes pending |
+| SMS import | Allow SMS access, sync, and approve bank SMS as entries (FR-10, D13) |
 | Entry sheets and confirmations | Contextual editing and safe destructive actions |
 | Not Found | Recover from invalid navigation |
 
-SMS destinations are excluded from the target app. Browser support is a development convenience, not an additional release-platform commitment.
+SMS import is a Settings destination. It reads SMS only on Android; the browser shows it as unsupported. Browser support is a development convenience, not an additional release-platform commitment.
 
 ## 8. Roles and Permissions
 
@@ -261,9 +267,10 @@ SMS destinations are excluded from the target app. Browser support is a developm
 | Locked session | No financial content until successful unlock |
 | Biometric capability | Optional supported-device unlocking |
 | Internet and Google authorization | Optional cloud operations |
+| SMS read access (`READ_SMS`) | Optional; read-only SMS import after the user allows it (FR-10, D13) |
 | Share destination | Receives the export explicitly shared by the user |
 
-There are no household roles, administrator accounts, or server-backed finance identities. Google connection is not a separate finance-account system. The target Android build must not request SMS permission.
+There are no household roles, administrator accounts, or server-backed finance identities. Google connection is not a separate finance-account system. The only SMS permission the Android build may request is `READ_SMS`, for the read-only SMS import.
 
 ## 9. Data Requirements
 
@@ -282,9 +289,9 @@ There are no household roles, administrator accounts, or server-backed finance i
 - Existing categories should retain their current usability when migrating to active/inactive status.
 - Preserve old-backup compatibility when changing category or recurring data.
 - Distinguish date-only financial entries from event timestamps.
-- Treat financial records, exports, and legacy SMS metadata as sensitive.
+- Treat financial records, exports, SMS text, and SMS import records as sensitive.
 - Report persistence failures; do not equate an in-memory update with a durable save.
-- SMS state is legacy compatibility data, not a new product entity or supported workflow.
+- SMS import state (SMS waiting for review, handled SMS, ignored SMS, last sync time) is stored on the device in the existing SMS keys and carried in Drive backups (D13).
 
 ## 10. Integrations and Architecture
 
@@ -295,6 +302,7 @@ There are no household roles, administrator accounts, or server-backed finance i
 | Google authentication and Drive | Optional backup and recovery |
 | Native biometrics | Optional unlocking |
 | Native file sharing | User-selected CSV/image export |
+| Native SMS inbox (read-only) | Optional SMS transaction import (FR-10, D13); on the device only, no network service |
 | Crash reporting | Removed 2026-11-12 (D9); no diagnostics are sent |
 | Email / WhatsApp | User-initiated feedback |
 
@@ -312,6 +320,7 @@ No production finance backend or database service is required. The repository co
 | Recurring | Processing feedback where needed | No rules | Report failure without duplicate generation |
 | Backup/restore | Connection and operation progress | No backup | Preserve local usability and clearly report outcome |
 | Import/export | Prevent repeated actions | No eligible records | Explain invalid input, skipped duplicates, sharing failure |
+| SMS import | Checking access, syncing | Nothing to review | Explain denied access or unsupported device, failed reads, and failed saves; keep pending SMS |
 | Unlock | Attempt/cooldown feedback | Not applicable | PIN fallback and explicit reset warning |
 
 Unavailable capabilities must explain permission, platform, or connectivity limits. Never report success when an operation failed.
@@ -323,7 +332,7 @@ Unavailable capabilities must explain permission, platform, or connectivity limi
 - **Durability:** Saved records survive restart; failures are visible.
 - **Recovery:** Existing backup/restore remains functional within its documented coverage.
 - **Security:** Hide financial content while locked; avoid sensitive diagnostic logging.
-- **Privacy:** Disclose cloud uploads and exports accurately; the app sends no diagnostics (D9). Review required before Play Store release.
+- **Privacy:** Disclose cloud uploads and exports accurately; the app sends no diagnostics (D9). SMS are read on the device only and never sent anywhere except inside the user's own Drive backup. Review required before Play Store release.
 - **Accessibility:** Labeled controls, readable contrast, usable larger text, and non-color-only status indicators.
 - **Mobile usability:** Respect safe areas and keep forms usable with the keyboard open.
 - **Performance:** Entry/navigation remain responsive; recurring processing and backup do not freeze the interface.
@@ -343,11 +352,11 @@ These are basic quality expectations, not authorization for new infrastructure o
 - Recurring rules with the approved scheduling behavior.
 - Existing analysis, CSV exchange, and optional Drive recovery.
 - Existing month-end review, with future changes explicitly pending.
-- Removal of SMS functionality and its active implementation.
+- Read-only SMS transaction import with approval, reconciliation, and duplicate handling (FR-10, D13).
 
 ### Out of Scope / Deferred
 
-- SMS parsing, import, permissions, replacement implementation, or new SMS planning.
+- Sending, receiving, or changing SMS; SMS permissions other than `READ_SMS`; reading notifications; sending SMS content to any service.
 - Backup expansion, encryption projects, or recovery redesign at this time.
 - Month-end redesign before a separate proposal and approval.
 - Bank linking, payment execution, multi-device synchronization, and shared households.
@@ -368,7 +377,7 @@ Proposed acceptance checks:
 2. Equivalent totals match across screens for the same period and approved definitions.
 3. Used categories cannot be deleted; inactive categories preserve readable history.
 4. Recurring entries use the last valid day, skip paused months, and catch up active missed periods without duplicates.
-5. No SMS screen, scan action, native reader, or SMS permission remains in the release build.
+5. SMS import asks for `READ_SMS` only when the user taps Allow, works when access is denied, never adds an entry without approval, links SMS to entries already added, skips duplicate SMS, and requests no other SMS permission.
 6. Existing transactions and supported older backups survive the scoped changes.
 7. Core screens remain readable with larger text and usable with the keyboard open.
 8. Existing backup/restore passes a representative recovery check without expanding its scope.
@@ -385,7 +394,7 @@ Proposed acceptance checks:
 | D2 | Approved: Indian audience, INR only, Android, Google Play Store. |
 | D3 | Approved: Financial baseline; unspecified precision/refund edge cases are not silently invented. |
 | D4 | Approved: Last day for short months; skip paused months; catch up missed active occurrences once. |
-| D5 | Approved: Remove SMS functionality and active implementation; keep SMS planning aside. |
+| D5 | **Superseded by D13 (2026-12-06).** Was: remove SMS functionality and active implementation; keep SMS planning aside. |
 | D6 | Approved: No deletion once used; Delete only when unused and otherwise eligible; support active/inactive. **Confirmed 2026-11-12:** pickers offer active categories only (an edited entry keeps its own); a category cannot be made inactive while an active recurring rule uses it. |
 | D7 | Deferred enhancements: Keep backup requirements and existing behavior; no further expansion now. **Confirmed 2026-11-12:** no backup download size guard and no blocking pre-restore copy for now. |
 | D8 | **Approved in part 2026-11-12:** month-end spending excludes card bill payments; a Card bill step records bill payments; Reconcile adds the unpaid card amount and excludes separate savings from expected bank balance; confirmed savings differences update lifetime balance as described in FR-09; Plan ahead reports budget save failures. Other month-end changes remain pending review. |
@@ -393,6 +402,7 @@ Proposed acceptance checks:
 | D10 | Explained: Practical readiness checks; detailed thresholds remain unapproved. |
 | D11 | **Approved 2026-11-14:** "Paid with credit card" checkbox on expenses; tappable "On your card" chip with a card sheet that records bill payments on their date (amends D8's month-end-only rule); one shared budget summary on Budgets and Analysis; Trends replaces savings rate, weekday pattern, and budget pace with category changes and top-five category trend. See [ADR-0010](knowledge-base/decisions/0010-card-dues-budget-summary-trends.md). |
 | D12 | **Approved 2026-12-06 (owner asked for all of it in one change):** needs / wants / commitment / savings category kinds and user savings categories; spending = needs + wants; refunds and money moved back from savings are not income; budgets from take-home with preset chips (never carry-forward or savings); card bill matching with checkboxes and untracked card spending; one entry point for every money movement and a Today card; bulk category moves; take-home in the monthly review and redo from Settings; CSV payment method; backup v7; reconciliation amounts rounded to paise. Family transfers are commitments; one combined card amount stays. See [ADR-0012](knowledge-base/decisions/0012-money-groups-take-home-card-matching.md). |
+| D13 | **Approved 2026-12-06 (owner override of D5 and FR-10):** read-only SMS transaction import with `READ_SMS`: sync on tap and when the app opens, correction before saving, reconciliation with entries already added, approval before any entry is made, and automatic duplicate handling. The owner accepted the Google Play policy risk for `READ_SMS`. See [ADR-0013](knowledge-base/decisions/0013-sms-transaction-import.md). |
 | Execution | Approved now: PRD update only. No app implementation changes authorized in this step. |
 
 ## 16. Supporting References
