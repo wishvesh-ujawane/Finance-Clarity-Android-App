@@ -15,7 +15,7 @@ the core document wins.
 | Product | "Fiscal Focus" — offline, single-user, INR-only Android finance tracker (Vite + React + Capacitor) in `artifacts/financial-clarity/` |
 | App version | `1.0.0` (`artifacts/financial-clarity/package.json`) |
 | `main` | `1545dac` — contains Phases 1–10, the owner-decisions follow-up, the UI polish (PR #28), card dues / budget summary / Trends (PR #29), and the Profile page (PR #32) |
-| Open branches | `chore/whats-new-profile-photo-host` carries the uncommitted D12 change (owner asked for no new feature branch, 2026-12-06) |
+| Open branches | `feature/dashboard-redesign` (from `e328e9c`, which holds the D12 change) carries the Dashboard redesign (committed, not pushed) |
 | Storage version | `storage-version` 3 (local migrations 1–3 in `lib/storage/local-migrations.ts`). D12 added keys `budget-plans` and `daily-check-in` and the optional `categories.group`; no migration needed |
 | Backup schema | v7 (`BACKUP_VERSION` in `lib/backup.ts`); restores v1–v6, refuses newer |
 | Last full check (2026-12-06, D12) | Typecheck, 369 unit tests, lint (0 errors), and build passed. Playwright full suite: 103 passed, 31 skipped by config, 0 failed |
@@ -29,7 +29,7 @@ the core document wins.
 
 | Route | Screen | Highlights |
 |---|---|---|
-| `/` | Dashboard | Today card (D12), period selector, Spending (needs + wants) and four-group outflow (needs / wants / commitments / savings), budget status chips, "On your card" chip that opens the global card sheet (bill matching with checkboxes, D12), month-end review banner, Drive connect banner |
+| `/` | Dashboard | Redesigned 2026-12-06 (DESIGN §5.25): Today card (D12), period selector, balance hero with the "On your card" chip top right and a pace strip (days left), Needs attention cards (budgets + next two recurring payments), outflow ring for needs / wants / commitments / savings, spending budget and calendar-year savings target tiles, latest five entries; month-end review and Drive connect banners |
 | `/transactions` | Transactions | Entry sheet (Expense / Income with Refund and From savings / Save / Card bill) with calculator and live Indian comma grouping, "Paid with credit card" checkbox, "Spending" tile (needs + wants), Select and move to another category (D12), double-submit guard, delete confirmation that names the entry |
 | `/budgets` | Budgets | Take-home plan panel with preset chips (D12), monthly limits per category, accordion layout, shared budget summary (needs / wants / commitments / savings), "Copy to {month}" with a confirmation that lists every overwrite |
 | `/analysis` | Analysis | Overview (same budget summary as Budgets), safe-to-spend, projections with "Insufficient history", Trends (category changes and top-5 category trend), drilldowns, image share |
@@ -85,7 +85,8 @@ packages, `date-fns`, `zod`, `react-hook-form`.
 | 2026-11-13 | UI polish: semantic tokens, 48 px targets, shared `PeriodSelector`, ESLint, axe checks (PR #28) | ADR-0009 |
 | 2026-11-14 | Card dues ("Paid with credit card", card sheet), one budget summary, new Trends (PR #29, merged into `main`) | ADR-0010, PRD D11 |
 | 2026-11-14 | Profile page behind a Settings avatar button; Security and Google account moved there; account switch clears the Drive folder cache (PR #32) | DESIGN §5.21, §13.17; [features/profile.md](./knowledge-base/features/profile.md) |
-| 2026-12-06 | D12: needs / wants / commitments / savings; spending = needs + wants; refunds and money from savings; take-home budget presets; card bill matching; Today card; bulk move; redo monthly review; CSV payment method; backup v7; reconciliation rounding (uncommitted) | ADR-0012; [features/money-groups-and-plans.md](./knowledge-base/features/money-groups-and-plans.md) |
+| 2026-12-06 | D12: needs / wants / commitments / savings; spending = needs + wants; refunds and money from savings; take-home budget presets; card bill matching; Today card; bulk move; redo monthly review; CSV payment method; backup v7; reconciliation rounding (committed as `e328e9c`) | ADR-0012; [features/money-groups-and-plans.md](./knowledge-base/features/money-groups-and-plans.md) |
+| 2026-12-06 | Dashboard redesign in the Fiscal Focus style; budget plan panel folds once budgets are set; refreshed screenshots (`feature/dashboard-redesign`, not pushed) | DESIGN §5.22, §5.25, §13.3; [features/dashboard.md](./knowledge-base/features/dashboard.md) |
 
 Full line-by-line history: [knowledge-base/CHANGELOG.md](./knowledge-base/CHANGELOG.md).
 
@@ -100,6 +101,7 @@ Full line-by-line history: [knowledge-base/CHANGELOG.md](./knowledge-base/CHANGE
 - PR #32: device check of Profile — sign in, Refresh from Google (same and different account), Disconnect, Security back button ([BUILD_ON_HOME_PC.md](./BUILD_ON_HOME_PC.md) §9).
 - D12: device check of the Today card, card match list, preset chips, and the Select bar at 130% font size and with TalkBack; clean up the owner's CSV history in a separate session (bulk move helps: SIP/Invest → savings categories, Emergency Fund withdrawals → Emergency Fund).
 - PR #32 What's New entry added (2026-11-14). Google's profile-photo host is now an allowed destination ([ADR-0011](./knowledge-base/decisions/0011-google-profile-photo-host.md)); list it with Google sign-in on the Play Data safety form.
+- Dashboard redesign: device check at 320/360/412 px and 130% font size (hero chip top right, Needs attention swipe, ring legend, tiles); decide whether Analysis → Planning savings progress should also count from 1 January (it counts from the target's creation date, so the two screens can differ).
 
 ### 4.2 Manual device checks (need a phone, release build, Android SDK)
 

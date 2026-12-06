@@ -98,6 +98,9 @@ test('[MF-002] budgets come from take-home and a preset, never from savings or c
   }), monthKey(0));
   expect(stored.plans).toEqual([{ month: monthKey(0), takeHome: 100000, presetId: 'conservative' }]);
   expect(stored.budgets).toEqual(['dining:21000', 'groceries:49000', 'savings-emergency:30000']);
+  await expect(panel.getByTestId('budget-plan-summary')).toContainText('Conservative');
+  await expect(panel.getByTestId('budget-presets')).toHaveCount(0);
+  await panel.getByTestId('budget-plan-change').click();
   await expect(panel.getByTestId('budget-surplus-bar')).toContainText('take-home');
 });
 

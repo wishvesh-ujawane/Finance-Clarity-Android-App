@@ -27,6 +27,8 @@ import {
   outstandingCardAmountThrough,
   outstandingCardAmountThroughEndOf,
   roundMoney,
+  annualSavingsTarget,
+  savingsContributionsBetween,
   savingsBalanceThroughEndOf,
   totalCommitments,
   totalConsumption,
@@ -313,5 +315,29 @@ describe('card bill matching (D12)', () => {
   it('rounds money to whole paise', () => {
     expect(roundMoney(372180.52999999985)).toBe(372180.53);
     expect(roundMoney(0.1 + 0.2)).toBe(0.3);
+  });
+});
+
+describe('savings target progress', () => {
+  const kinds = categoryKinds(FIXTURE_CATEGORIES);
+  const entries: MetricTransaction[] = [
+    { type: 'expense', amount: 5000, categoryId: 'savings-goal', date: '2025-12-31' },
+    { type: 'expense', amount: 4000, categoryId: 'savings-goal', date: '2026-01-01' },
+    { type: 'expense', amount: 6000, categoryId: 'savings-goal', date: '2026-11-30' },
+    { type: 'income', amount: 1500, categoryId: 'savings-goal', date: '2026-06-10' },
+    { type: 'expense', amount: 9000, categoryId: 'savings-emergency', date: '2026-03-01' },
+    { type: 'expense', amount: 700, categoryId: 'savings-goal', date: '2026-05-01', savingsCorrection: 'increase' },
+    { type: 'expense', amount: 2000, categoryId: 'savings-goal', date: '2026-12-01' },
+  ];
+
+  it('counts one category in the date range, net of withdrawals, without corrections', () => {
+    expect(savingsContributionsBetween(entries, 'savings-goal', '2026-01-01', '2026-11-30', { kinds })).toBe(4000 + 6000 - 1500);
+    expect(savingsContributionsBetween(entries, 'savings-emergency', '2026-01-01', '2026-11-30', { kinds })).toBe(9000);
+  });
+
+  it('uses the annual target, else twelve monthly targets', () => {
+    expect(annualSavingsTarget({ monthly: 5000, annual: 50000 })).toBe(50000);
+    expect(annualSavingsTarget({ monthly: 5000, annual: 0 })).toBe(60000);
+    expect(annualSavingsTarget({ monthly: 0, annual: 0 })).toBe(0);
   });
 });

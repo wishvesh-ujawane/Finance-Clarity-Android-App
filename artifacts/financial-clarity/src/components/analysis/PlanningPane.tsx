@@ -8,6 +8,8 @@ import { getMonthIncome, shiftMonth } from '@/lib/analysis-utils';
 import { futureOutflow, monthsOfHistoryBefore, spendableBalance } from '@/lib/domain/analysis';
 import { isCategoryActive } from '@/lib/category-rules';
 import { formatAmountFull } from '@/lib/format';
+import { annualSavingsTarget } from '@/lib/domain/finance-metrics';
+import { upcomingRecurring } from '@/lib/domain/recurring';
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
   AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
@@ -55,34 +57,20 @@ export default function PlanningPane({ shared }: Props) {
   const safeToSpendPerDay = Math.max(0, inHandBalance / currentMonthDaysLeft);
 
   const upcomingObligations = useMemo(() => {
-    const cur = new Date(today.getFullYear(), today.getMonth(), today.getDate());
-    return recurringExpenses
-      .filter(r => r.active)
-      .map(r => {
-        const cat = categories.find(c => c.id === r.categoryId);
-        let candidate = new Date(today.getFullYear(), today.getMonth(), r.dayOfMonth);
-        if (candidate < cur) {
-          candidate = new Date(today.getFullYear(), today.getMonth() + 1, r.dayOfMonth);
-        }
-        const lastDay = new Date(candidate.getFullYear(), candidate.getMonth() + 1, 0).getDate();
-        if (r.dayOfMonth > lastDay) {
-          candidate = new Date(candidate.getFullYear(), candidate.getMonth(), lastDay);
-        }
-        const dueIn = Math.ceil((candidate.getTime() - cur.getTime()) / 86400000);
-        return {
-          id: r.id,
-          dueIn,
-          item: r.description,
-          kind: cat?.name || 'Recurring',
-          amount: r.amount,
-          icon: cat?.icon || 'DollarSign',
-          color: cat?.color || '#6366F1',
-          expectedDateLabel: candidate.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }),
-        };
-      })
-      .sort((a, b) => a.dueIn - b.dueIn || b.amount - a.amount)
-      .slice(0, 8);
-  }, [recurringExpenses, categories, today]);
+    return upcomingRecurring(recurringExpenses, todayStr, 8).map(({ rule: r, date, dueInDays }) => {
+      const cat = categories.find(c => c.id === r.categoryId);
+      return {
+        id: r.id,
+        dueIn: dueInDays,
+        item: r.description,
+        kind: cat?.name || 'Recurring',
+        amount: r.amount,
+        icon: cat?.icon || 'DollarSign',
+        color: cat?.color || '#6366F1',
+        expectedDateLabel: new Date(`${date}T00:00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }),
+      };
+    });
+  }, [recurringExpenses, categories, todayStr]);
 
   const knownFutureExpenses = useMemo(() => {
     if (selectedMonth !== currentMonthKey) return 0;
@@ -165,7 +153,7 @@ export default function PlanningPane({ shared }: Props) {
       { key: 'emergency' as const, id: 'savings-emergency', name: 'Emergency Fund', color: '#14B8A6', goal: savingsGoal.emergency },
     ];
     return entries.map(e => {
-      const annualGoal = e.goal.annual > 0 ? e.goal.annual : e.goal.monthly * 12;
+      const annualGoal = annualSavingsTarget(e.goal);
       let createdAt = e.goal.createdAt;
       if (!createdAt) {
         let earliest: string | null = null;

@@ -32,6 +32,23 @@ export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
     date: '2026-12-06',
     version: '1.0.0',
     changes: [
+      { kind: 'new', text: 'Once a month has budgets, the take-home planner folds to one line. Tap Change plan to open it again.' },
+    ],
+  },
+  {
+    date: '2026-12-06',
+    version: '1.0.0',
+    changes: [
+      { kind: 'new', text: 'A new Dashboard: a ring chart of where your money went and a Needs attention row for budgets and upcoming bills.' },
+      { kind: 'new', text: 'The Dashboard shows spending against its budget and this year\u2019s progress on each savings target.' },
+      { kind: 'new', text: 'The balance card shows the days left in the month, and Recent activity lists your latest five entries.' },
+      { kind: 'fixed', text: 'Upcoming payments due on the 31st now show the right date in shorter months.' },
+    ],
+  },
+  {
+    date: '2026-12-06',
+    version: '1.0.0',
+    changes: [
       { kind: 'new', text: 'Mark each category as Needs, Wants, Commitment, or Savings. Spending now means needs plus wants only.' },
       { kind: 'new', text: 'Commitments and savings show as money going out, but no longer count as spending.' },
       { kind: 'new', text: 'Plan a month from your take-home pay with one tap: pick a plan from Max saver to More spending.' },
@@ -55,6 +72,7 @@ export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
       { kind: 'new', text: 'The monthly review now asks your take-home pay for next month and can be done again from Settings.' },
       { kind: 'new', text: 'CSV export and import now keep which entries were card purchases and card bill payments.' },
       { kind: 'fixed', text: 'Bank balance adjustments from the monthly review are now saved to the paisa, without long decimals.' },
+      { kind: 'fixed', text: 'Plan ahead in the monthly review shows one Finish button, and today\u2019s spending never shows below \u20b90.' },
     ],
   },
   {

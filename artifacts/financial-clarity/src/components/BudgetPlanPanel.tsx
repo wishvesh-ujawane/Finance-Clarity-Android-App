@@ -58,6 +58,7 @@ export function BudgetPlanPanel({ month, onApplied, className }: Props) {
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
   const [confirmOpen, setConfirmOpen] = useState(false);
+  const [changingPlan, setChangingPlan] = useState(false);
   const applyingRef = useRef(false);
 
   // Seed the inputs when the month changes; later saves don't reset typing.
@@ -67,6 +68,7 @@ export function BudgetPlanPanel({ month, onApplied, className }: Props) {
     setPresetId(budgetPlans.find(p => p.month === month)?.presetId ?? DEFAULT_PRESET_ID);
     setMessage('');
     setError('');
+    setChangingPlan(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [month]);
 
@@ -89,6 +91,9 @@ export function BudgetPlanPanel({ month, onApplied, className }: Props) {
   const plannedTotal = GROUP_ORDER.reduce((s, g) => s + planned[g], 0);
   const base = savedTakeHome ?? 0;
   const notPlanned = base - plannedTotal;
+  // Once the month has budget limits, the whole planner folds to one row until asked for.
+  const collapsed = plannedTotal > 0 && !changingPlan;
+  const savedPreset = savedPresetId ? findPreset(savedPresetId) : undefined;
 
   const groupsWithoutCategories = useMemo(() => {
     const present = new Set(plannableCategories(categories).map(c => moneyGroupOf(c)));
@@ -122,9 +127,40 @@ export function BudgetPlanPanel({ month, onApplied, className }: Props) {
       return;
     }
     setError('');
+    setChangingPlan(false);
     setMessage(`Set ${result.count} budget limit${result.count === 1 ? '' : 's'} for ${formatMonthLabel(month)} with ${preset.label}.`);
     onApplied?.(result.count);
   };
+
+  if (collapsed) {
+    return (
+      <section
+        className={cn('flex items-center justify-between gap-3 rounded-2xl border border-border bg-card px-5 py-3', className)}
+        aria-label={`Budget plan for ${formatMonthLabel(month)}`}
+        data-testid="budget-plan-panel"
+      >
+        <div className="flex min-w-0 items-center gap-2">
+          <Wallet size={16} className="flex-shrink-0 text-accent" aria-hidden="true" />
+          <div className="min-w-0">
+            <p className="text-sm font-semibold text-foreground" data-testid="budget-plan-summary">
+              {savedPreset ? `Budgets set with ${savedPreset.label}` : `Budgets set for ${formatMonthLabel(month)}`}
+            </p>
+            {message && <p className="text-xs font-medium text-success" role="status" data-testid="budget-plan-message">{message}</p>}
+          </div>
+        </div>
+        <Button
+          type="button"
+          variant="secondary"
+          size="sm"
+          className="flex-shrink-0"
+          onClick={() => { setChangingPlan(true); setMessage(''); }}
+          data-testid="budget-plan-change"
+        >
+          Change plan
+        </Button>
+      </section>
+    );
+  }
 
   return (
     <section
