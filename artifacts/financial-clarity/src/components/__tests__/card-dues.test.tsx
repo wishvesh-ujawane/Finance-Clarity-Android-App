@@ -129,15 +129,41 @@ describe('Card dues sheet (On your card)', () => {
     expect((screen.getByTestId('card-dues-amount') as HTMLInputElement).value).toBe('');
   });
 
-  it('refuses more than is on the card and keeps the entered value', () => {
-    seedCardPurchase();
+  it('asks which entries the card paid when the bill is more than is on the card', () => {
+    const twoDaysAgo = localDateStr(new Date(Date.now() - 2 * 86400000));
+    localStorage.setItem(TX_KEY, JSON.stringify([
+      { id: 'card-buy', type: 'expense', amount: 8000, categoryId: 'groceries', note: 'synthetic', date: today, paymentMethod: 'credit-card' },
+      { id: 'cash-1', type: 'expense', amount: 30000, categoryId: 'groceries', note: 'synthetic big buy', date: twoDaysAgo },
+    ]));
     renderWithFinance(<CardDuesSheet open onOpenChange={() => undefined} />);
-    fireEvent.change(screen.getByTestId('card-dues-amount'), { target: { value: '9000' } });
+    fireEvent.change(screen.getByTestId('card-dues-amount'), { target: { value: '50000' } });
 
-    expect(screen.getByRole('alert').textContent).toMatch(/more than is on your card/);
-    expect((screen.getByTestId('card-dues-record') as HTMLButtonElement).disabled).toBe(true);
-    expect((screen.getByTestId('card-dues-amount') as HTMLInputElement).value).toBe('9000');
-    expect(storedTransactions()).toHaveLength(1);
+    expect(screen.getByTestId('card-match').textContent).toMatch(/42,000 more/);
+    expect(screen.getByTestId('card-match-cash-1')).toBeTruthy();
+    expect(screen.queryByTestId('card-match-card-buy')).toBeNull();
+
+    fireEvent.click(screen.getByTestId('card-match-check-cash-1'));
+    expect(screen.getByTestId('card-match-status').textContent).toMatch(/still unmatched ₹12,000/);
+    act(() => { fireEvent.click(screen.getByTestId('card-dues-record')); });
+
+    const saved = storedTransactions();
+    expect(saved.find(t => t.id === 'cash-1')).toMatchObject({ amount: 30000, categoryId: 'groceries', paymentMethod: 'credit-card' });
+    expect(saved.find(t => t.note === 'Untracked card spending')).toMatchObject({ amount: 12000, categoryId: 'other', paymentMethod: 'credit-card', date: today });
+    expect(saved.find(t => t.paymentMethod === 'credit-card-payment')).toMatchObject({ amount: 50000, date: today });
+    expect(screen.getByTestId('card-dues-owed').textContent).toMatch(/0/);
+    expect(screen.getByTestId('card-dues-recorded').textContent).toMatch(/Marked 1 entry/);
+  });
+
+  it('records a bill as untracked card spending when nothing was logged', () => {
+    renderWithFinance(<CardDuesSheet open onOpenChange={() => undefined} />);
+    fireEvent.change(screen.getByTestId('card-dues-amount'), { target: { value: '2500' } });
+    expect(screen.getByTestId('card-match-empty')).toBeTruthy();
+    act(() => { fireEvent.click(screen.getByTestId('card-dues-record')); });
+
+    const saved = storedTransactions();
+    expect(saved).toHaveLength(2);
+    expect(saved.find(t => t.paymentMethod === 'credit-card')).toMatchObject({ amount: 2500, categoryId: 'other' });
+    expect(screen.getByTestId('card-dues-owed').textContent).toMatch(/0/);
   });
 
   it('refuses a future payment date', () => {

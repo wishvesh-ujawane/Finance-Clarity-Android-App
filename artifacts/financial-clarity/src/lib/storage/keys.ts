@@ -13,6 +13,8 @@ export const STORAGE_KEYS = {
   recurring: 'financial-clarity:recurring',
   reconciliations: 'financial-clarity:reconciliations',
   savingsGoal: 'financial-clarity:savings-goal',
+  budgetPlans: 'financial-clarity:budget-plans',
+  dailyCheckIn: 'financial-clarity:daily-check-in',
   security: 'financial-clarity:security',
   backupPrefs: 'financial-clarity:backup-prefs',
   driveFolderCache: 'financial-clarity:backup-folder-id',

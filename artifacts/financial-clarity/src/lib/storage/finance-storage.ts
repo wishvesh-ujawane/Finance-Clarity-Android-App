@@ -13,6 +13,7 @@ export const FINANCE_STORAGE_KEYS = {
   recurring: STORAGE_KEYS.recurring,
   reconciliations: STORAGE_KEYS.reconciliations,
   savingsGoal: STORAGE_KEYS.savingsGoal,
+  budgetPlans: STORAGE_KEYS.budgetPlans,
 } as const;
 
 export type FinanceStorageKey = keyof typeof FINANCE_STORAGE_KEYS;
@@ -25,6 +26,7 @@ const FINANCE_WRITE_ORDER: FinanceStorageKey[] = [
   'reconciliations',
   'recurring',
   'budgets',
+  'budgetPlans',
   'savingsGoal',
 ];
 

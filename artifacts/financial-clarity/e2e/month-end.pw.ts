@@ -79,6 +79,8 @@ test('[MER-002] a failed budget save in month-end planning shows an error and ke
   await page.getByTestId('month-end-continue').click();
   await page.getByTestId('reconcile-skip').click();
   await expect(page.getByText('Step 3 of 3 · Plan ahead')).toBeVisible();
+  await expect(page.getByTestId('budget-plan-panel')).toBeVisible();
+  await page.getByTestId('month-end-set-each').click();
 
   await page.evaluate(() => {
     const original = Storage.prototype.setItem;

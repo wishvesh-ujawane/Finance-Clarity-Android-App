@@ -68,11 +68,13 @@ export function MonthEndAnalysisCard({ month }: Props) {
         />
       </div>
 
-      {/* Income vs Spent summary strip */}
+      {/* Income vs outflow summary strip: spending is needs + wants only. */}
       <div className="rounded-2xl border border-border bg-card p-4">
         <div className="grid grid-cols-2 gap-4">
           <SummaryLine label="Income" value={snap.income} accent="text-income" />
-          <SummaryLine label="Spent" value={snap.expenses} accent="text-spending" />
+          <SummaryLine label="Spent (needs + wants)" value={snap.expenses} accent="text-spending" />
+          <SummaryLine label="Commitments" value={snap.commitments} accent="text-info" />
+          <SummaryLine label="Saved" value={snap.savingsTotal} accent="text-savings" />
         </div>
       </div>
 

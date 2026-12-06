@@ -4,6 +4,7 @@
  */
 import type {
   Budget,
+  BudgetPlan,
   Category,
   MonthReconciliation,
   RecurringExpense,
@@ -59,7 +60,20 @@ export function isValidCategory(value: unknown): value is Category {
     typeof value.icon === 'string' &&
     typeof value.color === 'string' &&
     (value.type === 'income' || value.type === 'expense' || value.type === 'commitment' || value.type === 'savings' || value.type === 'both') &&
-    (value.active === undefined || typeof value.active === 'boolean')
+    (value.active === undefined || typeof value.active === 'boolean') &&
+    (value.group === undefined || value.group === 'needs' || value.group === 'wants')
+  );
+}
+
+export function isValidBudgetPlan(value: unknown): value is BudgetPlan {
+  return (
+    isObject(value) &&
+    typeof value.month === 'string' &&
+    MONTH_PATTERN.test(value.month) &&
+    typeof value.takeHome === 'number' &&
+    Number.isFinite(value.takeHome) &&
+    value.takeHome > 0 &&
+    (value.presetId === undefined || typeof value.presetId === 'string')
   );
 }
 

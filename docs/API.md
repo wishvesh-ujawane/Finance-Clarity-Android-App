@@ -269,12 +269,18 @@ Storage keys are frozen. The full catalogue is in DATABASE §3.
 | `addReconciliation` | `month`, bank `actualBalance`, `expectedBalance`, optional `adjustmentAmount`, `note`, and combined `savings` actual balance and decrease reason | `{ ok: true, record }` | As above; validates stale figures and commits corrections and record together |
 | `recordCardBillPayment` | `month`, `amount` (month-end Card bill step) | `{ ok: true }`. Saves an expense with `paymentMethod: 'credit-card-payment'`, category `other`, note "Card bill payment", dated the month's last day | `{ ok: false, message }` for a non-positive amount, more than `getCardBillPaymentLimit` allows on that date, or a storage failure. Nothing is saved |
 | `recordCardBillPaymentOn` | `date` (`YYYY-MM-DD`), `amount` (Dashboard card sheet) | As above, dated `date` | As above, plus an invalid or future date |
+| `recordCardBill` | `{ date, amount, markAsCard?: id[], untracked?: { categoryId, amount, note? } }` (card sheet, D12) | `{ ok: true }`. In one write: marks the listed entries `paymentMethod: 'credit-card'` (only `cardMatchCandidates`), adds any untracked card purchase dated `date` (note "Untracked card spending"), then saves the payment. Amounts are rounded to paise | `{ ok: false, message }` for an invalid or future date, a non-positive amount, an entry that can't be marked, an untracked amount in a non-spending or inactive category, a payment still above the limit, or a storage failure. Nothing is saved |
+| `setTakeHome` | `month` (`YYYY-MM`), `takeHome` > 0 (D12) | `{ ok: true }`; saves or replaces that month's `BudgetPlan` | Invalid month or amount, or a storage failure |
+| `applyBudgetPlan` | `{ month, takeHome, presetId, lines: PlanLine[] }` (D12) | `{ ok: true, count }`; sets the listed limits for `month` (other budgets kept) and the plan, in one write | Invalid input, a new limit for an inactive category, or a storage failure. Nothing is saved |
+| `recategorizeTransactions` | `ids`, `categoryId` (D12) | `{ ok: true }`; moves the entries in one write | Missing or inactive or system category; an expense to an income category; a card purchase to savings; a bill payment or reconciliation entry selected; or a storage failure |
 | `reloadFromStorage` | — (used after a restore) | State is re-read | If storage can't be read, state is unchanged and `storageError` is set |
 | `processRecurring` | — (called by `App.tsx` after unlock and on resume) | `{ ok: true, count }` — occurrences added | `{ ok: false, message }` and `storageError`; nothing is saved and cursors do not move |
 
-**Read API (selectors).** `getMonthSummary`, `getTotalIncome`, `getTotalExpenses`, `getTotalSavings`, `getTotalCommitments`, `getTotalDayToDay`, `getCarryForward`, `getNetBalanceToDate`, `getCumulativeNetBalanceThroughEndOf`, `getOutstandingCardBalance`, `getOutstandingCardBalanceAtEndOf`, `getCardBillPaymentsIn`, `getCardBillPaymentsAfter`, `getCardBillPaymentLimit`, `getExpectedBankBalanceAtEndOf`, `getSavingsBalanceAtEndOf`, `getBudgetBreakdown`, `getSpentForCategory`, and `getReconciliationFor`. Each PRD §6 metric has **exactly one** implementation. Pages never re-sum transactions.
+**Read API (selectors).** `getMonthSummary`, `getTotalIncome`, `getTotalExpenses` (spending: needs + wants, D12), `getTotalSavings`, `getTotalCommitments`, `getTotalDayToDay`, `getGroupTotals`, `getCarryForward`, `getNetBalanceToDate`, `getCumulativeNetBalanceThroughEndOf`, `getOutstandingCardBalance`, `getOutstandingCardBalanceAtEndOf`, `getCardBillPaymentsIn`, `getCardBillPaymentsAfter`, `getCardBillPaymentLimit`, `getExpectedBankBalanceAtEndOf`, `getSavingsBalanceAtEndOf`, `getBudgetBreakdown`, `getSpentForCategory`, `getReconciliationFor`, `getTakeHome`, `suggestTakeHome`, plus `budgetPlans` and `categoryKinds`. Each PRD §6 metric has **exactly one** implementation. Pages never re-sum transactions; pages that call `lib/domain` directly pass `categoryKinds` so refunds, withdrawals, and user savings categories are classified the same way everywhere.
 
-`getBudgetBreakdown(month)` returns the shared budget summary (`lib/domain/budgets.ts` `budgetSummary`) used by both Budgets and Analysis: `dayToDay`, `commitments`, and `savings`, each with `limit`, `spent` (against budgeted categories), `unbudgeted` (spending in that type's categories without a budget), and `count`. `getCardBillPaymentLimit(date)` is the smaller of the amount unpaid on `date` and the amount unpaid now, so a bill payment recorded on a later date is never recorded again at month end.
+`getBudgetBreakdown(month)` returns the shared budget summary (`lib/domain/budgets.ts` `budgetSummary`) used by both Budgets and Analysis: `needs`, `wants`, `commitments`, and `savings` (D12), each with `limit`, `spent` (against budgeted categories), `unbudgeted` (amounts in that group's categories without a budget, net of refunds), and `count`. `getGroupTotals(month)` returns the same four groups for all entries. `getCardBillPaymentLimit(date)` is the smaller of the amount unpaid on `date` and the amount unpaid now, so a bill payment recorded on a later date is never recorded again at month end.
+
+**UI state.** `openSheet(mode?, { date? })` (modes `expense`, `income`, `save`, `refund`, `withdrawal`), `openEditSheet`, `closeSheet`, `openBudgetSheet`, and `openCardSheet` / `closeCardSheet` (the card sheet is mounted once in `App.tsx`, D12).
 
 **Signals.** `lastChangedAt` is bumped on every mutation and drives the auto-backup debounce. `storageError` is set when a background save fails (for example during recurring generation).
 
@@ -384,7 +390,7 @@ These values are private to the app and limited to 124 bytes per key and value i
 
 | Key | Value |
 |---|---|
-| `schemaVersion` | Backup schema version, for example `6` |
+| `schemaVersion` | Backup schema version, for example `7` |
 | `appVersion` | App version string |
 | `exportedAt` | ISO-8601 UTC time |
 | `devicePlatform`, `deviceModel` | Platform and a shortened user-agent string |
@@ -415,7 +421,7 @@ Drive error bodies contain `error.code`, `error.message`, and `error.errors[0].r
 
 | Field | Type | Rule |
 |---|---|---|
-| `schemaVersion` | int | Currently `6` (v6 adds savings-correction transaction metadata, ADR 0008). If it is newer than supported, refuse with `backup.newer_version` |
+| `schemaVersion` | int | Currently `7` (v7 adds take-home plans and the D12 meaning of income in spending or savings categories, ADR 0012). If it is newer than supported, refuse with `backup.newer_version` |
 | `appVersion` | string | The app's build version (`package.json` → Vite `__APP_VERSION__`) since 2026-11-12. Older backups say `1.0.0` |
 | `exportedAt` | ISO-8601 UTC | — |
 | `device` | `{ platform, model?, osVersion? }` | Not used for any decision |
@@ -425,11 +431,12 @@ Drive error bodies contain `error.code`, `error.message`, and `error.errors[0].r
 | `data.budgets` | Array | `isValidBudget` |
 | `data.recurringExpenses` | Array | `isValidRecurring` |
 | `data.savingsGoal` | Object or `null` | `isValidSavingsGoal` |
+| `data.budgetPlans` | Array (v7+) | `isValidBudgetPlan`. A v6 backup upgrades with `[]` |
 | `data.sms` | Legacy block | Must be present and well formed. It **never** reactivates SMS features |
 
-Versioning follows DATABASE §10.2: v1 → v2 → v3 → v4 → v5 → v6 step by step. The data-block hash is SHA-256 of the serialized `data` block, ignoring `exportedAt`. Auto-backup uses it to skip unchanged data.
+Versioning follows DATABASE §10.2: v1 → v2 → v3 → v4 → v5 → v6 → v7 step by step. The data-block hash is SHA-256 of the serialized `data` block, ignoring `exportedAt`. Auto-backup uses it to skip unchanged data.
 
-**Excluded from backups** (this is disclosed to users): reconciliations, review state, onboarding, lock settings, the Google session, backup preferences, caches, and quarantine keys.
+**Excluded from backups** (this is disclosed to users): reconciliations, review state, the daily check-in date, onboarding, lock settings, the Google session, backup preferences, caches, and quarantine keys.
 
 **Size guard (Proposed, MVP-cleanup):** before D4, refuse a download whose `size` exceeds the local storage budget of about 5 MB (DATABASE §1.1), with `backup.invalid_shape`.
 
@@ -460,7 +467,9 @@ Versioning follows DATABASE §10.2: v1 → v2 → v3 → v4 → v5 → v6 step b
 
 | Aspect | Contract |
 |---|---|
-| Columns | `Date, Category, Amount, Note, Type, Savings correction`. On import, header names are matched without regard to case. `Note` and `Savings correction` are optional |
+| Columns | `Date, Category, Amount, Note, Type, Savings correction, Payment method`. On import, header names are matched without regard to case. `Note`, `Savings correction`, and `Payment method` are optional |
+| Payment method (D12) | Empty, `cash`, `bank`, `credit-card` (card purchase), or `credit-card-payment` (card bill payment). Card values are only valid on `expense` rows; anything else is an invalid row |
+| Income rows in spending or savings categories (D12) | Matched to an income category first; otherwise a row named after a spending or commitment category imports as a refund, and one named after a savings category as money moved back from savings |
 | Export cell encoding | Every cell is quoted, and `"` becomes `""`. Cells starting with `=`, `+`, `-`, `@`, tab, or carriage return get a `'` prefix |
 | Import unguarding | A leading `'` before a formula trigger is removed, so a round trip keeps the original text |
 | Import limits | 5 MB file maximum. `Amount` must match `^\d+(\.\d+)?$` and be greater than 0. `Date` must be a valid `YYYY-MM-DD` date. `Type` must be `income` or `expense` |

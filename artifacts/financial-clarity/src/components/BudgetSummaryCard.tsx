@@ -15,14 +15,15 @@ interface Props {
 }
 
 const ROWS: Array<{ key: BudgetBucketKey; label: string; verb: string }> = [
-  { key: 'dayToDay', label: 'Day-to-day', verb: 'spent' },
+  { key: 'needs', label: 'Needs', verb: 'spent' },
+  { key: 'wants', label: 'Wants', verb: 'spent' },
   { key: 'commitments', label: 'Commitments', verb: 'paid' },
   { key: 'savings', label: 'Savings', verb: 'saved' },
 ];
 
 function statusLine(key: BudgetBucketKey, bucket: BudgetBucket): { text: string; over: boolean } {
   const diff = bucket.limit - bucket.spent;
-  if (key === 'dayToDay') {
+  if (key === 'needs' || key === 'wants') {
     return diff >= 0
       ? { text: `${formatAmount(diff)} left`, over: false }
       : { text: `${formatAmount(-diff)} over`, over: true };
@@ -33,15 +34,17 @@ function statusLine(key: BudgetBucketKey, bucket: BudgetBucket): { text: string;
 }
 
 /**
- * One month's budgets by type (DESIGN §5.9 progress rows). The Budgets screen
- * and Analysis Overview both render this from the same domain summary, so the
- * numbers always match. Spending in categories without a budget is shown on
- * its own line so each type still adds up to the Dashboard totals.
+ * One month's budgets by group (DESIGN §5.9 progress rows). The Budgets
+ * screen and Analysis Overview both render this from the same domain summary,
+ * so the numbers always match. Amounts in categories without a budget are
+ * shown on their own line so each group still adds up to the Dashboard
+ * totals. Spending is needs plus wants; commitments and savings are
+ * outflows, not spending.
  */
 export function BudgetSummaryCard({ summary, monthLabel, embedded = false, action, className }: Props) {
-  const rows = ROWS.filter(r => summary[r.key].count > 0 || summary[r.key].unbudgeted > 0);
+  const rows = ROWS.filter(r => summary[r.key].count > 0 || summary[r.key].unbudgeted !== 0);
   const totalSpending =
-    summary.dayToDay.spent + summary.dayToDay.unbudgeted + summary.commitments.spent + summary.commitments.unbudgeted;
+    summary.needs.spent + summary.needs.unbudgeted + summary.wants.spent + summary.wants.unbudgeted;
 
   return (
     <div
@@ -97,16 +100,18 @@ export function BudgetSummaryCard({ summary, monthLabel, embedded = false, actio
                     </p>
                   </>
                 )}
-                {bucket.unbudgeted > 0 && (
+                {bucket.unbudgeted !== 0 && (
                   <p className="mt-0.5 text-xs text-muted-foreground" data-testid={`budget-summary-${key}-unbudgeted`}>
-                    + {formatAmount(bucket.unbudgeted)} {verb} in categories without a budget
+                    {bucket.unbudgeted > 0
+                      ? `+ ${formatAmount(bucket.unbudgeted)} ${verb} in categories without a budget`
+                      : `\u2212 ${formatAmount(-bucket.unbudgeted)} refunded in categories without a budget`}
                   </p>
                 )}
               </div>
             );
           })}
           <div className="pt-3 border-t border-border flex items-center justify-between gap-3">
-            <span className="text-xs font-semibold text-muted-foreground">All spending this month</span>
+            <span className="text-xs font-semibold text-muted-foreground">Spending this month (needs + wants)</span>
             <span className="text-sm font-bold text-foreground" data-testid="budget-summary-total">
               {formatAmount(totalSpending)}
             </span>

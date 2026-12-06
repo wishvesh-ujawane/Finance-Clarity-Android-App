@@ -1,22 +1,24 @@
 import { useMemo } from 'react';
 import { useFinance } from '@/context/FinanceContext';
 import { getMonthStatus, localDateStr } from '@/lib/finance-utils';
-import { getExpenseMapForMonth, getMonthKey, getMonthTotal, shiftMonth } from '@/lib/analysis-utils';
+import { getMonthKey, shiftMonth } from '@/lib/analysis-utils';
 import {
   commitmentCategoryIds as getCommitmentCategoryIds,
+  consumptionByCategory,
   totalCommitments,
-  totalConsumption,
+  totalDayToDay,
   totalIncome,
   totalSavingsContributions,
 } from '@/lib/domain/finance-metrics';
 
 /**
  * Math shared across two or more Analysis panes. Pane-specific memos stay
- * inside their pane to avoid bloating this hook.
+ * inside their pane to avoid bloating this hook. "Expenses" here means
+ * spending (needs + wants); commitments and savings are separate outflows.
  */
 export function useAnalysisShared() {
   const finance = useFinance();
-  const { transactions, categories, selectedMonth, getMonthSummary } = finance;
+  const { transactions, categories, selectedMonth, getMonthSummary, categoryKinds: kinds } = finance;
 
   const today = useMemo(() => new Date(), []);
   const todayStr = useMemo(() => localDateStr(today), [today]);
@@ -43,16 +45,22 @@ export function useAnalysisShared() {
     return Math.max(1, today.getDate());
   }, [selectedMonth, currentMonthKey, daysInSelectedMonth, today]);
 
-  const monthlyIncome = useMemo(() => getMonthTotal(transactions, selectedMonth, 'income'), [transactions, selectedMonth]);
-  const monthlyExpenses = useMemo(() => getMonthTotal(transactions, selectedMonth, 'expense'), [transactions, selectedMonth]);
-  const previousIncome = useMemo(() => getMonthTotal(transactions, previousMonth, 'income'), [transactions, previousMonth]);
-  const previousExpenses = useMemo(() => getMonthTotal(transactions, previousMonth, 'expense'), [transactions, previousMonth]);
+  const monthlyIncome = useMemo(() => totalIncome(transactions, selectedMonth, { kinds }), [transactions, selectedMonth, kinds]);
+  const monthlyExpenses = useMemo(
+    () => totalDayToDay(transactions, categories, selectedMonth, { kinds }),
+    [transactions, categories, selectedMonth, kinds],
+  );
+  const previousIncome = useMemo(() => totalIncome(transactions, previousMonth, { kinds }), [transactions, previousMonth, kinds]);
+  const previousExpenses = useMemo(
+    () => totalDayToDay(transactions, categories, previousMonth, { kinds }),
+    [transactions, categories, previousMonth, kinds],
+  );
 
   const currentSummary = useMemo(() => getMonthSummary(selectedMonth), [getMonthSummary, selectedMonth]);
   const prevSummary = useMemo(() => getMonthSummary(previousMonth), [getMonthSummary, previousMonth]);
 
-  // One budget summary shared with the Budgets screen (day-to-day /
-  // commitments / savings, plus spending in categories without a budget).
+  // One budget summary shared with the Budgets screen (needs / wants /
+  // commitments / savings, plus amounts in categories without a budget).
   const budgetBreakdown = useMemo(
     () => finance.getBudgetBreakdown(selectedMonth),
     [finance, selectedMonth]
@@ -63,33 +71,33 @@ export function useAnalysisShared() {
   const commitmentCategoryIds = useMemo(() => getCommitmentCategoryIds(categories), [categories]);
 
   const monthlyCommitments = useMemo(
-    () => totalCommitments(transactions, categories, selectedMonth),
-    [transactions, categories, selectedMonth]
+    () => totalCommitments(transactions, categories, selectedMonth, { kinds }),
+    [transactions, categories, selectedMonth, kinds]
   );
 
-  const monthlyDayToDay = monthlyExpenses - monthlyCommitments;
+  const monthlyDayToDay = monthlyExpenses;
 
   const monthlyExpensesToDate = useMemo(
-    () => totalConsumption(transactions, selectedMonth, { through: todayStr }),
-    [transactions, selectedMonth, todayStr]
+    () => totalDayToDay(transactions, categories, selectedMonth, { through: todayStr, kinds }),
+    [transactions, categories, selectedMonth, todayStr, kinds]
   );
 
   const monthlyIncomeToDate = useMemo(
-    () => totalIncome(transactions, selectedMonth, { through: todayStr }),
-    [transactions, selectedMonth, todayStr]
+    () => totalIncome(transactions, selectedMonth, { through: todayStr, kinds }),
+    [transactions, selectedMonth, todayStr, kinds]
   );
 
   const monthlyCommitmentsToDate = useMemo(
-    () => totalCommitments(transactions, categories, selectedMonth, { through: todayStr }),
-    [transactions, categories, selectedMonth, todayStr]
+    () => totalCommitments(transactions, categories, selectedMonth, { through: todayStr, kinds }),
+    [transactions, categories, selectedMonth, todayStr, kinds]
   );
 
-  const monthlyDayToDayToDate = monthlyExpensesToDate - monthlyCommitmentsToDate;
+  const monthlyDayToDayToDate = monthlyExpensesToDate;
 
   const monthlySavings = currentSummary.totalSavings;
   const monthlySavingsToDate = useMemo(
-    () => totalSavingsContributions(transactions, selectedMonth, { through: todayStr }),
-    [transactions, selectedMonth, todayStr]
+    () => totalSavingsContributions(transactions, selectedMonth, { through: todayStr, kinds }),
+    [transactions, selectedMonth, todayStr, kinds]
   );
 
   const monthlyTransactions = useMemo(
@@ -97,9 +105,11 @@ export function useAnalysisShared() {
     [transactions, selectedMonth]
   );
 
+  // Spending categories only, so the rows add up to `monthlyExpenses`.
   const allCategorySpending = useMemo(() => {
-    const totals = getExpenseMapForMonth(transactions, selectedMonth);
+    const totals = consumptionByCategory(transactions, selectedMonth, { kinds });
     return Object.entries(totals)
+      .filter(([categoryId]) => !commitmentCategoryIds.has(categoryId))
       .map(([categoryId, amount]) => {
         const category = categories.find(c => c.id === categoryId);
         return {
@@ -112,7 +122,7 @@ export function useAnalysisShared() {
         };
       })
       .sort((a, b) => b.amount - a.amount);
-  }, [transactions, selectedMonth, categories, monthlyExpenses]);
+  }, [transactions, selectedMonth, categories, monthlyExpenses, kinds, commitmentCategoryIds]);
 
   return {
     finance,

@@ -8,7 +8,7 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '
 import { cn } from '@/lib/utils';
 import { formatAmount, formatMonthYear, getMonthOverMonthChange, formatDateLabel, isConsumptionExpense, addMonths, localDateStr, type MoMChange } from '@/lib/finance-utils';
 import { getBudgetPill, getDateRangeExpenseTotal, addDays, startOfWeekMonday } from '@/lib/analysis-utils';
-import { categorySpent, consumptionByCategoryBetween, isSavingsContribution } from '@/lib/domain/finance-metrics';
+import { categorySpent, consumptionByCategoryBetween, isRefund, isSavingsContribution, isSavingsWithdrawal } from '@/lib/domain/finance-metrics';
 import type { AnalysisShared } from './useAnalysisShared';
 
 interface Props {
@@ -25,7 +25,7 @@ interface InsightItem {
 
 const OverviewPane = forwardRef<HTMLDivElement, Props>(({ shared }, ref) => {
   const {
-    finance: { transactions, categories, budgets, selectedMonth, openEditSheet },
+    finance: { transactions, categories, budgets, selectedMonth, openEditSheet, categoryKinds: kinds },
     today,
     previousMonth,
     monthlyTransactions,
@@ -65,9 +65,12 @@ const OverviewPane = forwardRef<HTMLDivElement, Props>(({ shared }, ref) => {
   const spentChange: MoMChange = getMonthOverMonthChange(monthlyExpenses, previousExpenses, momOpts);
   const savingsChange: MoMChange = getMonthOverMonthChange(monthlySavings, previousSavings, momOpts);
 
-  // Same day-to-day budget numbers as the Budgets screen (shared summary):
-  // spending in budgeted day-to-day categories against their limits.
-  const dayToDayBudget = budgetBreakdown.dayToDay;
+  // Same spending budget numbers as the Budgets screen (shared summary):
+  // spending in budgeted needs and wants categories against their limits.
+  const dayToDayBudget = {
+    limit: budgetBreakdown.needs.limit + budgetBreakdown.wants.limit,
+    spent: budgetBreakdown.needs.spent + budgetBreakdown.wants.spent,
+  };
   const dayToDayOverBy = dayToDayBudget.spent - dayToDayBudget.limit;
   const spentPct = dayToDayBudget.limit > 0 ? (dayToDayBudget.spent / dayToDayBudget.limit) * 100 : 0;
   const budgetPill = getBudgetPill(spentPct);
@@ -112,12 +115,13 @@ const OverviewPane = forwardRef<HTMLDivElement, Props>(({ shared }, ref) => {
     return 'Pick a date range';
   }, [spendPeriod, selectedMonth, previousMonth, spendPeriodRange]);
 
-  // Consumption by category across the selected period (PRD §6), so the
-  // donut matches the "Day-to-day + Commitments" totals used elsewhere.
+  // Spending by category across the selected period (PRD §6, D12): needs and
+  // wants only, so the donut matches the Spending totals used elsewhere.
   const spendPeriodBreakdown = useMemo(() => {
     const { start, end } = spendPeriodRange;
     if (!start || !end || start > end) return { rows: [] as Array<{ categoryId: string; name: string; icon: string; color: string; amount: number; pct: number }>, total: 0 };
-    const map = consumptionByCategoryBetween(transactions, start, end);
+    const map = consumptionByCategoryBetween(transactions, start, end, { kinds });
+    for (const id of Object.keys(map)) if (commitmentCategoryIds.has(id)) delete map[id];
     const total = Object.values(map).reduce((s, v) => s + v, 0);
     const rows = Object.entries(map)
       .map(([categoryId, amount]) => {
@@ -133,7 +137,7 @@ const OverviewPane = forwardRef<HTMLDivElement, Props>(({ shared }, ref) => {
       })
       .sort((a, b) => b.amount - a.amount);
     return { rows, total };
-  }, [transactions, categories, spendPeriodRange]);
+  }, [transactions, categories, spendPeriodRange, kinds, commitmentCategoryIds]);
 
   const spendTop5 = spendPeriodBreakdown.rows.slice(0, 5);
   const spendTotal = spendPeriodBreakdown.total;
@@ -150,11 +154,10 @@ const OverviewPane = forwardRef<HTMLDivElement, Props>(({ shared }, ref) => {
   const monthlySavingsRate = monthlyIncome > 0 ? (monthlySavings / monthlyIncome) * 100 : 0;
   const previousSavingsRate = previousIncome > 0 ? (previousSavings / previousIncome) * 100 : 0;
 
-  // Biggest expense excludes savings transfers (they're not spend) and the
-  // credit-card payment synthetic category (also not spend). Commitments still
-  // qualify — rent / EMI are real outgoing cash and often the top-line item.
+  // Biggest expense: spending only. Savings, card bill payments, and
+  // commitments are outflows, not spending (PRD §6, D12).
   const biggestExpense = useMemo(() => {
-    const expenses = monthlyTransactions.filter(isConsumptionExpense);
+    const expenses = monthlyTransactions.filter(t => isConsumptionExpense(t, kinds) && !commitmentCategoryIds.has(t.categoryId));
     if (expenses.length === 0) return null;
     const top = expenses.reduce((max, t) => (t.amount > max.amount ? t : max), expenses[0]);
     const cat = categories.find(c => c.id === top.categoryId);
@@ -164,14 +167,14 @@ const OverviewPane = forwardRef<HTMLDivElement, Props>(({ shared }, ref) => {
       categoryIcon: cat?.icon || 'DollarSign',
       categoryColor: cat?.color || '#94A3B8',
     };
-  }, [monthlyTransactions, categories]);
+  }, [monthlyTransactions, categories, kinds, commitmentCategoryIds]);
 
   const budgetVsSpentRows = useMemo(() => {
     return budgets
       .filter(b => b.month === selectedMonth)
       .map(b => {
         const category = categories.find(c => c.id === b.categoryId);
-        const spent = categorySpent(transactions, b.categoryId, selectedMonth);
+        const spent = categorySpent(transactions, b.categoryId, selectedMonth, { kinds });
         const usagePct = b.limit > 0 ? (spent / b.limit) * 100 : 0;
         return {
           id: b.id,
@@ -183,14 +186,14 @@ const OverviewPane = forwardRef<HTMLDivElement, Props>(({ shared }, ref) => {
       })
       .sort((a, b) => b.spent - a.spent)
       .slice(0, 5);
-  }, [budgets, selectedMonth, categories, transactions]);
+  }, [budgets, selectedMonth, categories, transactions, kinds]);
 
-  // Day-to-day expense transactions (consumption outside commitments) for the
-  // "Expenses this month" tile drill-down, sorted newest first. Uses the same
-  // rule as the tile total so the listed items add up to it.
+  // Spending entries (needs and wants, including refunds) for the "Spending"
+  // tile drill-down, sorted newest first. Uses the same rule as the tile
+  // total so the listed items add up to it.
   const dayToDayTransactions = useMemo(() => {
     return monthlyTransactions
-      .filter(t => isConsumptionExpense(t) && !commitmentCategoryIds.has(t.categoryId))
+      .filter(t => (isConsumptionExpense(t, kinds) || isRefund(t, kinds)) && !commitmentCategoryIds.has(t.categoryId))
       .map(t => {
         const category = categories.find(c => c.id === t.categoryId);
         return {
@@ -201,13 +204,13 @@ const OverviewPane = forwardRef<HTMLDivElement, Props>(({ shared }, ref) => {
         };
       })
       .sort((a, b) => b.date.localeCompare(a.date));
-  }, [monthlyTransactions, categories, commitmentCategoryIds]);
+  }, [monthlyTransactions, categories, commitmentCategoryIds, kinds]);
 
   // Commitment transactions only for the "Commitments" tile drill-down,
   // sorted newest first.
   const commitmentTransactions = useMemo(() => {
     return monthlyTransactions
-      .filter(t => isConsumptionExpense(t) && commitmentCategoryIds.has(t.categoryId))
+      .filter(t => (isConsumptionExpense(t, kinds) || isRefund(t, kinds)) && commitmentCategoryIds.has(t.categoryId))
       .map(t => {
         const category = categories.find(c => c.id === t.categoryId);
         return {
@@ -218,13 +221,13 @@ const OverviewPane = forwardRef<HTMLDivElement, Props>(({ shared }, ref) => {
         };
       })
       .sort((a, b) => b.date.localeCompare(a.date));
-  }, [monthlyTransactions, categories, commitmentCategoryIds]);
+  }, [monthlyTransactions, categories, commitmentCategoryIds, kinds]);
 
-  // Savings transactions only for the "Savings this month" tile drill-down,
-  // sorted newest first.
+  // Savings entries (contributions and money moved back) for the "Savings
+  // this month" tile drill-down, sorted newest first.
   const savingsTransactions = useMemo(() => {
     return monthlyTransactions
-      .filter(isSavingsContribution)
+      .filter(t => isSavingsContribution(t, kinds) || isSavingsWithdrawal(t, kinds))
       .map(t => {
         const category = categories.find(c => c.id === t.categoryId);
         return {
@@ -235,20 +238,20 @@ const OverviewPane = forwardRef<HTMLDivElement, Props>(({ shared }, ref) => {
         };
       })
       .sort((a, b) => b.date.localeCompare(a.date));
-  }, [monthlyTransactions, categories]);
+  }, [monthlyTransactions, categories, kinds]);
 
   const weeklyInsight = useMemo(() => {
     const thisWeekStart = startOfWeekMonday(today);
-    const thisWeekSpend = getDateRangeExpenseTotal(transactions, thisWeekStart, today);
+    const thisWeekSpend = getDateRangeExpenseTotal(transactions, categories, thisWeekStart, today, kinds);
     const previous4WeekTotals = Array.from({ length: 4 }, (_, i) => {
       const end = addDays(thisWeekStart, -1 - i * 7);
       const start = addDays(end, -6);
-      return getDateRangeExpenseTotal(transactions, start, end);
+      return getDateRangeExpenseTotal(transactions, categories, start, end, kinds);
     });
     const previous4WeekAvg = previous4WeekTotals.reduce((sum, value) => sum + value, 0) / 4;
     const deltaPct = previous4WeekAvg > 0 ? ((thisWeekSpend - previous4WeekAvg) / previous4WeekAvg) * 100 : null;
     return { thisWeekSpend, previous4WeekAvg, deltaPct };
-  }, [transactions, today]);
+  }, [transactions, categories, today, kinds]);
 
   const smartInsights = useMemo<InsightItem[]>(() => {
     const items: InsightItem[] = [];
@@ -256,14 +259,14 @@ const OverviewPane = forwardRef<HTMLDivElement, Props>(({ shared }, ref) => {
     if (isBudgetExceeded) {
       items.push({
         id: 'budget-exceeded',
-        text: `Your day-to-day budgets are over by ${formatAmount(dayToDayOverBy)}.`,
+        text: `Your spending budgets are over by ${formatAmount(dayToDayOverBy)}.`,
         severity: 'danger',
         href: '/budgets',
       });
     } else if (dayToDayBudget.limit > 0 && spentPct >= 80) {
       items.push({
         id: 'budget-watch',
-        text: `You've used ${spentPct.toFixed(0)}% of your day-to-day budget — pace your remaining spend.`,
+        text: `You've used ${spentPct.toFixed(0)}% of your spending budget — pace your remaining spend.`,
         severity: 'warning',
         href: '/budgets',
       });
@@ -336,7 +339,7 @@ const OverviewPane = forwardRef<HTMLDivElement, Props>(({ shared }, ref) => {
               <div className="flex-1 min-w-0">
                 <p className="text-xs font-semibold text-danger uppercase tracking-wider">Budget exceeded</p>
                 <h2 className="text-base font-bold text-foreground mt-0.5" style={{ fontFamily: 'var(--font-display)' }}>
-                  Day-to-day budgets are over by {formatAmount(dayToDayOverBy)}
+                  Spending budgets are over by {formatAmount(dayToDayOverBy)}
                 </h2>
                 <p className="text-xs text-muted-foreground mt-1">
                   Review category budgets and trim where possible. <span className="text-danger font-semibold inline-flex items-center gap-0.5">Manage <ArrowRight size={11} /></span>
@@ -370,12 +373,12 @@ const OverviewPane = forwardRef<HTMLDivElement, Props>(({ shared }, ref) => {
             <button
               type="button"
               data-testid="tile-expenses-this-month"
-              aria-label="View day-to-day expense breakdown"
+              aria-label="View spending breakdown"
               onClick={() => setExpenseBreakdownOpen(true)}
               className="rounded-xl bg-muted/50 px-3 py-2 text-left hover:bg-muted/70 active:bg-muted transition-colors flex items-start justify-between gap-1"
             >
               <div className="min-w-0">
-                <p className="text-[11px] text-muted-foreground">Day-to-day</p>
+                <p className="text-[11px] text-muted-foreground">Spending</p>
                 <p className="text-sm font-bold text-foreground amount">{formatAmount(monthlyDayToDay)}</p>
               </div>
               <ChevronRight size={12} className="text-muted-foreground mt-0.5 flex-shrink-0" />
@@ -749,15 +752,15 @@ const OverviewPane = forwardRef<HTMLDivElement, Props>(({ shared }, ref) => {
         <SheetContent side="bottom" className="max-h-[82vh] overflow-y-auto rounded-t-2xl p-5">
           <SheetHeader className="text-left mb-4 pr-8">
             <SheetTitle className="text-base" style={{ fontFamily: 'var(--font-display)' }}>
-              Expenses this month
+              Spending this month
             </SheetTitle>
             <SheetDescription>
-              Day-to-day transactions for {formatMonthYear(selectedMonth)} • {formatAmount(monthlyDayToDay)} total
+              Needs and wants for {formatMonthYear(selectedMonth)} • {formatAmount(monthlyDayToDay)} total
             </SheetDescription>
           </SheetHeader>
 
           {dayToDayTransactions.length === 0 ? (
-            <div className="flex items-center justify-center py-10 text-muted-foreground text-sm">No day-to-day spending in this month</div>
+            <div className="flex items-center justify-center py-10 text-muted-foreground text-sm">No spending in this month</div>
           ) : (
             <div className="divide-y divide-border rounded-xl border border-border overflow-hidden" data-testid="expense-breakdown-list">
               {dayToDayTransactions.map(tx => (
@@ -785,7 +788,7 @@ const OverviewPane = forwardRef<HTMLDivElement, Props>(({ shared }, ref) => {
                       <p className="text-xs text-muted-foreground">{tx.categoryName}</p>
                     </div>
                   </div>
-                  <span className="text-sm font-bold text-foreground amount flex-shrink-0 whitespace-nowrap">{formatAmount(tx.amount)}</span>
+                  <span className="text-sm font-bold text-foreground amount flex-shrink-0 whitespace-nowrap">{tx.type === 'income' ? `\u2212${formatAmount(tx.amount)} refund` : formatAmount(tx.amount)}</span>
                 </button>
               ))}
             </div>
@@ -833,7 +836,7 @@ const OverviewPane = forwardRef<HTMLDivElement, Props>(({ shared }, ref) => {
                       <p className="text-xs text-muted-foreground">{tx.categoryName}</p>
                     </div>
                   </div>
-                  <span className="text-sm font-bold text-info amount flex-shrink-0 whitespace-nowrap">{formatAmount(tx.amount)}</span>
+                  <span className="text-sm font-bold text-info amount flex-shrink-0 whitespace-nowrap">{tx.type === 'income' ? `\u2212${formatAmount(tx.amount)} refund` : formatAmount(tx.amount)}</span>
                 </button>
               ))}
             </div>
@@ -878,7 +881,7 @@ const OverviewPane = forwardRef<HTMLDivElement, Props>(({ shared }, ref) => {
                       <p className="text-xs text-muted-foreground">{tx.categoryName}</p>
                     </div>
                   </div>
-                  <span className="text-sm font-bold text-savings amount flex-shrink-0 whitespace-nowrap">{formatAmount(tx.amount)}</span>
+                  <span className="text-sm font-bold text-savings amount flex-shrink-0 whitespace-nowrap">{tx.type === 'income' ? `\u2212${formatAmount(tx.amount)} moved back` : formatAmount(tx.amount)}</span>
                 </button>
               ))}
             </div>

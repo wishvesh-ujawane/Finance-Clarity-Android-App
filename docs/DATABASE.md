@@ -81,6 +81,8 @@ All key names live in **one module**, `src/lib/storage/keys.ts`. No other file c
 | `budgets` | `financial-clarity:budgets` | Array | Yes |
 | `recurring_rules` | `financial-clarity:recurring` | Array | Yes |
 | `savings_targets` | `financial-clarity:savings-goal` | Object `{ goal, emergency }` | Yes |
+| `budget_plans` | `financial-clarity:budget-plans` | Array of `{ month, takeHome, presetId? }` (D12) | Yes (backup v7+) |
+| `daily_check_in` | `financial-clarity:daily-check-in` | `YYYY-MM-DD` string, the last "Done for today" (D12). No financial data | No (disclosed exclusion) |
 | `reconciliations` | `financial-clarity:reconciliations` | Array | No (disclosed exclusion) |
 | `month_reviews` | `financial-clarity:month-end-review:<YYYY-MM>` | One string per month | No (disclosed exclusion) |
 | `security_settings` | `financial-clarity:security` | Object, singleton | No (disclosed exclusion) |
@@ -98,7 +100,7 @@ All key names live in **one module**, `src/lib/storage/keys.ts`. No other file c
 
 ### 4.1 `transactions` — financial entries
 
-This table records income, spending, and savings contributions. A **savings contribution** is an `expense` row in a reserved savings category (PRD FR-02, §6). It is not a separate type.
+This table records income, spending, and savings contributions. A **savings contribution** is an `expense` row in a savings category (reserved or user-created, PRD FR-02, §6). It is not a separate type. Since D12, an `income` row in an `expense` or `commitment` category is a **refund** and an `income` row in a `savings` category is **money moved back from savings**; neither is income. No column records this; the category type decides it.
 
 | Column | Type | Null | Description |
 |---|---|---|---|
@@ -123,7 +125,8 @@ This table records income, spending, and savings contributions. A **savings cont
 | `name` | string | No | Display name. Must not be empty |
 | `icon` | string | No | Name of a lucide icon in the app's icon set |
 | `color` | string | No | `#RRGGBB` category color |
-| `type` | `enum<income, expense, commitment, savings, both>` | No | Classification. `commitment` feeds the Commitments metric (PRD §6) |
+| `type` | `enum<income, expense, commitment, savings, both>` | No | Classification. `commitment` feeds the Commitments metric (PRD §6). Users may create `savings` categories (D12) |
+| `group` | `enum<needs, wants>` | Yes | **D12.** Only for `expense` and `both`. Absent means the built-in default: `groceries`, `rent`, `transport`, `health` → needs; `leisure`, `dining`, `other` → wants; any other → needs (`lib/domain/money-groups.ts`). Removed when the type changes to anything else |
 | `active` | `bool` | No | **Approved change** (PRD FR-03, D6). If `false`, the category is hidden from new-entry pickers but stays readable on existing records |
 
 **Reserved categories** are recognized by fixed ID. Reserved status is **not stored** as a column, because that would duplicate the fixed ID list.
@@ -347,7 +350,7 @@ Invariants are enforced in the **domain mutation**, not only by hiding UI (PRD F
 | All tables with an `id` | `id` is a non-empty string and unique within its table. IDs are never reused |
 | `transactions` | `amount` > 0, finite, ≤ 1 000 000 000 (the existing calculator limit) |
 | `transactions` | `date` is a valid `YYYY-MM-DD` calendar date. Future-dated entries are allowed and are excluded from "through today" metrics by the existing domain rule. No new future-date rule is introduced (PRD §6) |
-| `transactions` | `type` is compatible with the category type: `income` needs `income` or `both`. `expense` needs `expense`, `commitment`, `savings`, or `both`. The adjustment categories are exempt; only reconciliation writes them |
+| `transactions` | `type` is compatible with the category type: `income` needs `income` or `both`, or (D12) `expense`/`commitment` for a refund and `savings` for money moved back from savings. `expense` needs `expense`, `commitment`, `savings`, or `both`. The adjustment categories are exempt; only reconciliation writes them |
 | `transactions` | `recurringRuleId` and `recurringMonth` are **both present or both absent**. If present, `type = expense` |
 | `transactions` | **New** entries require `categories.active = true`. Editing an existing entry may keep its current inactive category (PRD FR-03, owner-confirmed 2026-11-12) |
 | `categories` | `name` is non-empty after trimming. `color` matches `^#[0-9A-Fa-f]{6}$`. `type` is a valid enum value. `active` is a boolean |
@@ -361,6 +364,7 @@ Invariants are enforced in the **domain mutation**, not only by hiding UI (PRD F
 | `recurring_rules` | The category type is one of `expense`, `commitment`, `savings`, or `both`, and the category is not an adjustment category. A **new or edited** rule requires an active category. Whether making a category inactive affects an existing active rule is **pending (PRD FR-03)**. That action must not pause or delete the rule |
 | `recurring_rules` | `lastGeneratedMonth` only moves forward. Editing a rule **never moves the cursor back** |
 | `savings_targets` | Exactly two buckets. `monthly` and `annual` are ≥ 0 and finite |
+| `budget_plans` | **Unique `month`** (`YYYY-MM`). `takeHome` > 0 and finite, rounded to paise. `presetId` optional string (D12) |
 | `reconciliations` | **Unique `month`**. Balances are finite. `reconciledAt` is a positive integer |
 | `month_reviews` | The key suffix is a valid `YYYY-MM`. `state` is a valid enum value |
 | `security_settings` | `pinHash` and `pinSalt` are non-empty hex strings. The PIN input matches `^\d{4}$` before hashing. `lockTimeoutMs` ≥ 0 |
@@ -413,7 +417,9 @@ The order of writes is chosen so that an interrupted run can always be retried s
 | Operation | Keys | Order |
 |---|---|---|
 | Recurring processing | `transactions`, `recurring` | Transactions first (each has an occurrence key), then the cursor |
-| Reconciliation with adjustment | `transactions`, `reconciliations` | Adjustment transaction first, then the reconciliation record |
+| Reconciliation with adjustment | `transactions`, `reconciliations` | Adjustment transaction first, then the reconciliation record. Adjustment amounts are rounded to paise (D12) |
+| Apply a budget preset (D12) | `budgets`, `budget-plans` | Budgets first, then the plan. Rolled back together on failure |
+| Card bill with matched entries (D12) | `transactions` | One write: entries marked as card purchases, untracked card purchase, and the payment |
 | Restore | Every key covered by backups | Snapshot all of them, write all of them, and roll back if any write fails |
 | Local migration | The keys it changes, then `storage-version` | The version is written only after all data writes succeed |
 
@@ -519,6 +525,7 @@ These existing migrations that run when data loads stay as they are:
 | **3 → 4** | Add optional `transactions.recurringRuleId` and `recurringMonth` as a paired occurrence identity. Existing v3 transactions remain valid without either field |
 | **4 → 5** | Add `categories.active`, defaulting missing values to `true`, and normalize month-less budgets as described by local migration 2. Implemented 2026-11-12 (ADR 0006); a month-less budget that collides is left out of the restore, and the Drive file keeps it |
 | **5 → 6** | Reserve the savings correction category and optional transaction metadata. Existing transactions remain unchanged; refuse an old backup that already uses the reserved ID (ADR 0008) |
+| **6 → 7** | Add `data.budgetPlans` (v6 gets `[]`) and optional `categories.group`. Older apps refuse v7 so they never read refunds or money moved back from savings as income (ADR 0012). No local migration is needed: absent `group` and an absent `budget-plans` key keep their defaults |
 
 - A backup with a **newer** schema version is refused with an "update the app" message.
 - Older backups are migrated forward step by step, then validated with the same entity schemas.
@@ -554,8 +561,8 @@ These existing migrations that run when data loads stay as they are:
 
 | Path | Covers | Notes |
 |---|---|---|
-| **Google Drive backup** (optional) | `transactions`, `categories`, `budgets`, `recurring_rules`, `savings_targets`, and the legacy SMS block | Manual or automatic. Stored in the user's own Drive |
-| CSV export and import | Transactions only | **Not a complete backup.** Savings-correction rows are identified in exports and reported as invalid on import; restore them through a full backup |
+| **Google Drive backup** (optional) | `transactions`, `categories`, `budgets`, `recurring_rules`, `savings_targets`, `budget_plans` (v7+), and the legacy SMS block | Manual or automatic. Stored in the user's own Drive |
+| CSV export and import | Transactions only, with payment method (D12) | **Not a complete backup.** Savings-correction rows are identified in exports and reported as invalid on import; restore them through a full backup |
 | Quarantine keys | Raw text of records that failed validation | Lets the data be recovered by hand. Never overwritten |
 | Android system backup | **None** (`allowBackup=false`) | Onboarding and the Backup screen say so |
 

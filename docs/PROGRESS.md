@@ -1,6 +1,6 @@
 # Fiscal Focus — Progress Snapshot
 
-**Last updated:** 2026-11-14
+**Last updated:** 2026-12-06
 **Purpose:** a quick restart point. Read this first, then open only the core
 documents you need for the next task. This file is a summary, not a source of
 truth. If it disagrees with a core document (see [AGENTS.md](../AGENTS.md) §1.1),
@@ -15,11 +15,11 @@ the core document wins.
 | Product | "Fiscal Focus" — offline, single-user, INR-only Android finance tracker (Vite + React + Capacitor) in `artifacts/financial-clarity/` |
 | App version | `1.0.0` (`artifacts/financial-clarity/package.json`) |
 | `main` | `1545dac` — contains Phases 1–10, the owner-decisions follow-up, the UI polish (PR #28), card dues / budget summary / Trends (PR #29), and the Profile page (PR #32) |
-| Open branches | None with unmerged work. Start new work from an up-to-date `main` |
-| Storage version | `storage-version` 3 (local migrations 1–3 in `lib/storage/local-migrations.ts`) |
-| Backup schema | v6 (`BACKUP_VERSION` in `lib/backup.ts`); restores v1–v5, refuses newer |
-| Last full check (2026-11-14, PR #32) | Typecheck and 338 unit tests passed; lint clean on changed files. Playwright: navigation 10/10, layout/journey/accessibility 23 passed and 23 skipped by config. Build and the full e2e suite were not rerun |
-| Uncommitted | `docs/Screenshots/` (owner's device screenshots, untracked) |
+| Open branches | `chore/whats-new-profile-photo-host` carries the uncommitted D12 change (owner asked for no new feature branch, 2026-12-06) |
+| Storage version | `storage-version` 3 (local migrations 1–3 in `lib/storage/local-migrations.ts`). D12 added keys `budget-plans` and `daily-check-in` and the optional `categories.group`; no migration needed |
+| Backup schema | v7 (`BACKUP_VERSION` in `lib/backup.ts`); restores v1–v6, refuses newer |
+| Last full check (2026-12-06, D12) | Typecheck, 369 unit tests, lint (0 errors), and build passed. Playwright full suite: 103 passed, 31 skipped by config, 0 failed |
+| Uncommitted | D12 change set; `docs/Screenshots/` and `docs/financial-clarity-2026-04-01-to-2026-12-05.csv` (owner files, untracked) |
 
 ---
 
@@ -29,15 +29,15 @@ the core document wins.
 
 | Route | Screen | Highlights |
 |---|---|---|
-| `/` | Dashboard | Period selector, PRD §6 totals, budget status chips, "On your card" chip that opens the card sheet, month-end review banner, Drive connect banner |
-| `/transactions` | Transactions | Entry sheet with calculator and live Indian comma grouping, "Paid with credit card" checkbox, consumption-based "Spending" tile and day totals, double-submit guard, delete confirmation that names the entry |
-| `/budgets` | Budgets | Monthly limits per category, accordion layout, shared budget summary, "Copy to {month}" with a confirmation that lists every overwrite |
+| `/` | Dashboard | Today card (D12), period selector, Spending (needs + wants) and four-group outflow (needs / wants / commitments / savings), budget status chips, "On your card" chip that opens the global card sheet (bill matching with checkboxes, D12), month-end review banner, Drive connect banner |
+| `/transactions` | Transactions | Entry sheet (Expense / Income with Refund and From savings / Save / Card bill) with calculator and live Indian comma grouping, "Paid with credit card" checkbox, "Spending" tile (needs + wants), Select and move to another category (D12), double-submit guard, delete confirmation that names the entry |
+| `/budgets` | Budgets | Take-home plan panel with preset chips (D12), monthly limits per category, accordion layout, shared budget summary (needs / wants / commitments / savings), "Copy to {month}" with a confirmation that lists every overwrite |
 | `/analysis` | Analysis | Overview (same budget summary as Budgets), safe-to-spend, projections with "Insufficient history", Trends (category changes and top-5 category trend), drilldowns, image share |
-| `/settings` | Settings hub | Round profile button (top right) and links to the pages below |
+| `/settings` | Settings hub | Round profile button (top right), links to the pages below, and Monthly review (redo any recent month, D12) |
 | `/settings/profile` | Profile | Google name, email, and photo (read-only; Refresh from Google), sign in and Disconnect, link to Security. Works signed out |
 | `/settings/security` | Security | Reached from Profile. PIN (salted hash) and biometric lock, escalating cooldown, `FLAG_SECURE` while the lock is on |
 | `/settings/recurring` | Recurring expenses | Rules with pause/resume; generation runs after unlock and on resume |
-| `/settings/categories` | Categories | Active/inactive status; used or reserved categories cannot be deleted; a category with an active recurring rule cannot be made inactive |
+| `/settings/categories` | Categories | Kinds Needs / Wants / Commitment / Savings / Income (own savings categories allowed, D12); active/inactive status; used or reserved categories cannot be deleted; a category with an active recurring rule cannot be made inactive |
 | `/settings/backup` | Backup & restore | Google Drive backup (`drive.file` scope), restore with preview, CSV import/export |
 | `/settings/savings` | Savings goals | Savings targets and contributions |
 | `/settings/changelog` | What's New | Bundled release notes; every user-visible app change adds a dated line without separate approval (AGENTS §13.1) |
@@ -85,6 +85,7 @@ packages, `date-fns`, `zod`, `react-hook-form`.
 | 2026-11-13 | UI polish: semantic tokens, 48 px targets, shared `PeriodSelector`, ESLint, axe checks (PR #28) | ADR-0009 |
 | 2026-11-14 | Card dues ("Paid with credit card", card sheet), one budget summary, new Trends (PR #29, merged into `main`) | ADR-0010, PRD D11 |
 | 2026-11-14 | Profile page behind a Settings avatar button; Security and Google account moved there; account switch clears the Drive folder cache (PR #32) | DESIGN §5.21, §13.17; [features/profile.md](./knowledge-base/features/profile.md) |
+| 2026-12-06 | D12: needs / wants / commitments / savings; spending = needs + wants; refunds and money from savings; take-home budget presets; card bill matching; Today card; bulk move; redo monthly review; CSV payment method; backup v7; reconciliation rounding (uncommitted) | ADR-0012; [features/money-groups-and-plans.md](./knowledge-base/features/money-groups-and-plans.md) |
 
 Full line-by-line history: [knowledge-base/CHANGELOG.md](./knowledge-base/CHANGELOG.md).
 
@@ -97,6 +98,7 @@ Full line-by-line history: [knowledge-base/CHANGELOG.md](./knowledge-base/CHANGE
 - PR #29 What's New entry added (2026-11-14, second card for that date).
 - PR #29: device check of the card chip, card sheet, and checkbox at 130% font size.
 - PR #32: device check of Profile — sign in, Refresh from Google (same and different account), Disconnect, Security back button ([BUILD_ON_HOME_PC.md](./BUILD_ON_HOME_PC.md) §9).
+- D12: device check of the Today card, card match list, preset chips, and the Select bar at 130% font size and with TalkBack; clean up the owner's CSV history in a separate session (bulk move helps: SIP/Invest → savings categories, Emergency Fund withdrawals → Emergency Fund).
 - PR #32 What's New entry added (2026-11-14). Google's profile-photo host is now an allowed destination ([ADR-0011](./knowledge-base/decisions/0011-google-profile-photo-host.md)); list it with Google sign-in on the Play Data safety form.
 
 ### 4.2 Manual device checks (need a phone, release build, Android SDK)

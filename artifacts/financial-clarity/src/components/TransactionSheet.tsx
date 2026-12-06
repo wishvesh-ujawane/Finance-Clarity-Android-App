@@ -11,11 +11,25 @@ import { CategoryIcon, ICON_OPTIONS } from '@/components/CategoryIcon';
 import { cn } from '@/lib/utils';
 import { localDateStr, formatAmountExpression } from '@/lib/finance-utils';
 import { formatAmountFull, formatDateLabel } from '@/lib/format';
-import { SAVINGS_CATEGORY_IDS, SYSTEM_ADJUSTMENT_CATEGORY_IDS, type PaymentMethod } from '@/lib/types';
+import { SYSTEM_ADJUSTMENT_CATEGORY_IDS, type Category, type PaymentMethod } from '@/lib/types';
 import { isCategoryActive, selectableCategories } from '@/lib/category-rules';
 
-const SAVINGS_CATEGORY_ID_SET: ReadonlySet<string> = new Set(SAVINGS_CATEGORY_IDS);
 const SYSTEM_ADJUSTMENT_ID_SET: ReadonlySet<string> = new Set(SYSTEM_ADJUSTMENT_CATEGORY_IDS);
+
+/** What an income-mode entry is (PRD §6, D12): income, a refund, or money moved back from savings. */
+type IncomeKind = 'income' | 'refund' | 'withdrawal';
+
+const INCOME_KINDS: Array<{ key: IncomeKind; label: string; hint: string }> = [
+  { key: 'income', label: 'Income', hint: 'Salary, interest, or other money you earned.' },
+  { key: 'refund', label: 'Refund / payback', hint: 'Lowers spending in the category you pick. Not counted as income.' },
+  { key: 'withdrawal', label: 'From savings', hint: 'Money moved back from savings to your bank. Not counted as income.' },
+];
+
+function incomeKindOf(category: Pick<Category, 'type'> | undefined): IncomeKind {
+  if (category?.type === 'savings') return 'withdrawal';
+  if (category?.type === 'expense' || category?.type === 'commitment') return 'refund';
+  return 'income';
+}
 
 const COLOR_SWATCHES = [
   '#10B981', '#6366F1', '#F59E0B', '#3B82F6', '#EF4444',
@@ -105,12 +119,13 @@ export function TransactionSheet() {
   const {
     isSheetOpen, closeSheet, categories,
     addTransaction, updateTransaction, deleteTransaction, addCategory,
-    editingTransaction, sheetInitialMode,
+    editingTransaction, sheetInitialMode, sheetInitialDate, openCardSheet,
   } = useFinance();
 
   const isEditing = !!editingTransaction;
 
   const [mode, setMode] = useState<'expense' | 'income' | 'save'>('expense');
+  const [incomeKind, setIncomeKind] = useState<IncomeKind>('income');
   const [amount, setAmount] = useState('');
   const [categoryId, setCategoryId] = useState('');
   const [note, setNote] = useState('');
@@ -172,38 +187,46 @@ export function TransactionSheet() {
     if (isSheetOpen) {
       submittingRef.current = false;
       if (editingTransaction) {
-        const isSavingsTx = editingTransaction.type === 'expense' && SAVINGS_CATEGORY_ID_SET.has(editingTransaction.categoryId);
+        const category = categories.find(c => c.id === editingTransaction.categoryId);
+        const isSavingsTx = editingTransaction.type === 'expense' && category?.type === 'savings';
         setMode(isSavingsTx ? 'save' : editingTransaction.type);
+        setIncomeKind(editingTransaction.type === 'income' ? incomeKindOf(category) : 'income');
         setAmount(String(editingTransaction.amount));
         setCategoryId(editingTransaction.categoryId);
         setNote(editingTransaction.note);
         setDate(editingTransaction.date);
         setPaymentMethod(editingTransaction.paymentMethod);
       } else {
-        setMode(sheetInitialMode ?? 'expense');
+        const initial = sheetInitialMode ?? 'expense';
+        setMode(initial === 'refund' || initial === 'withdrawal' ? 'income' : initial);
+        setIncomeKind(initial === 'refund' ? 'refund' : initial === 'withdrawal' ? 'withdrawal' : 'income');
         setAmount('');
         setCategoryId('');
         setNote('');
-        setDate(localDateStr(new Date()));
+        setDate(sheetInitialDate ?? localDateStr(new Date()));
         setPaymentMethod(undefined);
       }
       setShowNewCat(false);
       setSaveError('');
     }
-  }, [isSheetOpen, editingTransaction, sheetInitialMode]);
+    // Categories are read when the sheet opens; later edits don't reset the form.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isSheetOpen, editingTransaction, sheetInitialMode, sheetInitialDate]);
 
   // New entries only offer active categories; an edited entry keeps its own.
-  const pickableCategories = selectableCategories(categories, editingTransaction?.categoryId);
+  const pickableCategories = selectableCategories(categories, editingTransaction?.categoryId)
+    .filter(c => !SYSTEM_ADJUSTMENT_ID_SET.has(c.id));
   const filteredCategories = (mode === 'save'
     ? pickableCategories.filter(c => c.type === 'savings')
     : mode === 'expense'
-      ? pickableCategories.filter(c =>
-          !SYSTEM_ADJUSTMENT_ID_SET.has(c.id) &&
-          (c.type === 'expense' || c.type === 'commitment' || c.type === 'both'))
-      : pickableCategories.filter(c =>
-          !SYSTEM_ADJUSTMENT_ID_SET.has(c.id) &&
-          (c.type === 'income' || c.type === 'both'))
+      ? pickableCategories.filter(c => c.type === 'expense' || c.type === 'commitment' || c.type === 'both')
+      : incomeKind === 'refund'
+        ? pickableCategories.filter(c => c.type === 'expense' || c.type === 'commitment')
+        : incomeKind === 'withdrawal'
+          ? pickableCategories.filter(c => c.type === 'savings')
+          : pickableCategories.filter(c => c.type === 'income' || c.type === 'both')
   ).slice().sort((a, b) => a.name.localeCompare(b.name));
+  const canCreateCategory = mode === 'expense' || (mode === 'income' && incomeKind === 'income');
 
   const calculatedAmount = evaluateAmountExpression(amount);
 
@@ -426,7 +449,7 @@ export function TransactionSheet() {
                 </div>
               </div>
 
-              {/* Type Toggle */}
+              {/* Type Toggle — one entry point for every money movement (PRD D12). */}
               <div className="flex rounded-xl bg-muted p-1 mb-2" data-testid="type-toggle">
                 {(['expense', 'income', 'save'] as const).map(t => {
                   const label = t === 'save' ? 'Save' : t;
@@ -449,7 +472,40 @@ export function TransactionSheet() {
                     </button>
                   );
                 })}
+                {!isEditing && (
+                  <button
+                    type="button"
+                    data-testid="type-card-bill"
+                    onClick={() => { closeSheet(); openCardSheet(); }}
+                    className="tap-target flex-1 min-h-10 rounded-lg text-sm font-semibold text-muted-foreground"
+                  >
+                    Card bill
+                  </button>
+                )}
               </div>
+              {mode === 'income' && (
+                <div className="flex flex-wrap gap-1.5 mb-2" role="radiogroup" aria-label="Kind of money in" data-testid="income-kind">
+                  {INCOME_KINDS.map(k => (
+                    <button
+                      key={k.key}
+                      type="button"
+                      role="radio"
+                      aria-checked={incomeKind === k.key}
+                      data-testid={`income-kind-${k.key}`}
+                      onClick={() => { setIncomeKind(k.key); setCategoryId(''); }}
+                      className={cn(
+                        'tap-target min-h-9 rounded-full px-3 text-xs font-semibold border transition-colors',
+                        incomeKind === k.key ? 'border-income bg-income/10 text-foreground' : 'border-border text-muted-foreground',
+                      )}
+                    >
+                      {k.label}
+                    </button>
+                  ))}
+                  <p className="w-full text-xs text-muted-foreground" data-testid="income-kind-hint">
+                    {INCOME_KINDS.find(k => k.key === incomeKind)?.hint}
+                  </p>
+                </div>
+              )}
             </div>
 
             <div className="px-6 pb-8 space-y-6">
@@ -529,8 +585,8 @@ export function TransactionSheet() {
                     </button>
                   ))}
 
-                  {/* Add new category — disabled for hardcoded savings list */}
-                  {mode !== 'save' && (
+                  {/* Add new category — not offered for savings, refunds, or money from savings */}
+                  {canCreateCategory && (
                     <button
                       data-testid="add-new-category"
                       onClick={() => setShowNewCat(v => !v)}
@@ -551,7 +607,7 @@ export function TransactionSheet() {
 
                 {/* New Category Form */}
                 <AnimatePresence>
-                  {showNewCat && mode !== 'save' && (
+                  {showNewCat && canCreateCategory && (
                     <motion.div
                       initial={{ height: 0, opacity: 0 }}
                       animate={{ height: 'auto', opacity: 1 }}
@@ -722,7 +778,9 @@ export function TransactionSheet() {
               >
                 {isEditing
                   ? 'Save Changes'
-                  : mode === 'income' ? 'Add Income' : mode === 'save' ? 'Add Savings' : 'Add Expense'}
+                  : mode === 'income'
+                    ? incomeKind === 'refund' ? 'Add Refund' : incomeKind === 'withdrawal' ? 'Move from Savings' : 'Add Income'
+                    : mode === 'save' ? 'Add Savings' : 'Add Expense'}
               </motion.button>
               {(!calculatedAmount || calculatedAmount <= 0 || !categoryId) && (
                 <p className="text-xs text-muted-foreground text-center" data-testid="submit-hint">

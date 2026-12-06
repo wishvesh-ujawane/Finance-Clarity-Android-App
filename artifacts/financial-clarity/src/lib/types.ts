@@ -22,12 +22,20 @@ export interface Transaction {
   savingsCorrection?: 'increase' | 'spent' | 'transfer';
 }
 
+/** Spending categories are needs (essentials) or wants (discretionary). */
+export type SpendingGroup = 'needs' | 'wants';
+
 export interface Category {
   id: string;
   name: string;
   icon: string;
   color: string;
   type: 'income' | 'expense' | 'commitment' | 'savings' | 'both';
+  /**
+   * Needs or wants, for `expense` and `both` categories. An absent value
+   * falls back to `spendingGroupOf` defaults (lib/domain/money-groups.ts).
+   */
+  group?: SpendingGroup;
   /**
    * Inactive categories stay on existing records but can't be picked for new
    * entries (PRD FR-03). Stored as `true` by local migration 1 and for every
@@ -62,6 +70,19 @@ export interface Budget {
   categoryId: string;
   limit: number;
   month?: string;
+}
+
+/**
+ * Monthly take-home pay used to plan that month's budgets. Asked in the
+ * month-end review for the next month; editable on Budgets.
+ */
+export interface BudgetPlan {
+  /** 'YYYY-MM' — the month being planned. */
+  month: string;
+  /** Positive rupee amount. */
+  takeHome: number;
+  /** Budget preset last applied for the month (lib/domain/budget-plan.ts). */
+  presetId?: string;
 }
 
 export interface RecurringExpense {

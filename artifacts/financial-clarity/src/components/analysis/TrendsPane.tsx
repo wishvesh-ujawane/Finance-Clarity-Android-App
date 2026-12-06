@@ -7,7 +7,7 @@ import { cn } from '@/lib/utils';
 import { formatAmount, formatMonthYear, formatShortINR } from '@/lib/finance-utils';
 import { getLastNMonths, monthLabel } from '@/lib/analysis-utils';
 import { categorySpendChanges, consumptionByDay, topCategoryTrend, type DateRange } from '@/lib/domain/analysis';
-import { consumptionBetween } from '@/lib/domain/finance-metrics';
+import { spendingBetween } from '@/lib/domain/money-groups';
 import { lastDateOfMonth } from '@/lib/domain/periods';
 import type { AnalysisShared } from './useAnalysisShared';
 
@@ -24,12 +24,13 @@ function dayOfMonthLabel(date: string): string {
 
 export default function TrendsPane({ shared }: Props) {
   const {
-    finance: { transactions, categories, selectedMonth, getMonthSummary, openEditSheet },
+    finance: { transactions, categories, selectedMonth, getMonthSummary, openEditSheet, categoryKinds: kinds },
     todayStr,
     monthStatus,
     previousMonth,
     daysInSelectedMonth,
     monthlyTransactions,
+    commitmentCategoryIds,
   } = shared;
 
   const [selectedCalendarDay, setSelectedCalendarDay] = useState<number | null>(null);
@@ -82,14 +83,14 @@ export default function TrendsPane({ shared }: Props) {
 
   const categoryChanges = useMemo(() => {
     if (!changeRanges) return null;
-    const previousTotal = consumptionBetween(transactions, changeRanges.previous.start, changeRanges.previous.end);
-    const rows = categorySpendChanges(transactions, changeRanges.current, changeRanges.previous);
+    const previousTotal = spendingBetween(transactions, categories, changeRanges.previous.start, changeRanges.previous.end, { kinds });
+    const rows = categorySpendChanges(transactions, changeRanges.current, changeRanges.previous, kinds, commitmentCategoryIds);
     return {
       previousTotal,
       increases: rows.filter(r => r.change > 0).slice(0, CHANGE_ROWS),
       decreases: rows.filter(r => r.change < 0).reverse().slice(0, CHANGE_ROWS),
     };
-  }, [transactions, changeRanges]);
+  }, [transactions, categories, changeRanges, kinds, commitmentCategoryIds]);
 
   const changePeriodLabel = changeRanges
     ? monthStatus === 'current'
@@ -101,18 +102,18 @@ export default function TrendsPane({ shared }: Props) {
   // Income vs Spend chart).
   const categoryTrend = useMemo(() => {
     const months = spendingTrendData.map(d => d.raw);
-    const trend = topCategoryTrend(transactions, months);
+    const trend = topCategoryTrend(transactions, months, 5, kinds, commitmentCategoryIds);
     return {
       ...trend,
       monthCount: months.length,
       chartData: trend.points.map(p => ({ month: monthLabel(p.month), ...p.values })),
       selectedValues: trend.points.find(p => p.month === selectedMonth)?.values ?? {},
     };
-  }, [transactions, spendingTrendData, selectedMonth]);
+  }, [transactions, spendingTrendData, selectedMonth, kinds, commitmentCategoryIds]);
 
   const dailySpend = useMemo(
-    () => consumptionByDay(monthlyTransactions, selectedMonth),
-    [monthlyTransactions, selectedMonth],
+    () => consumptionByDay(monthlyTransactions, selectedMonth, kinds, commitmentCategoryIds),
+    [monthlyTransactions, selectedMonth, kinds, commitmentCategoryIds],
   );
 
   const maxDailySpend = useMemo(() => {

@@ -89,6 +89,8 @@ Drive backup is recovery, not live synchronization. Analysis is based on recorde
 - Create and edit income, expense, and savings entries.
 - Capture positive amount, category, date, optional note, and optional payment method.
 - **Approved change (owner, 2026-11-14, D11):** The expense form has a **Paid with credit card** checkbox. A ticked expense is saved as a card purchase: it counts as consumption when made and adds to the outstanding card amount. It is offered for expenses only; unticking it on edit restores any earlier cash or bank value.
+- **Approved change (owner, 2026-12-06, D12):** The entry sheet is the single entry point for every money movement: Expense, Income, Save, and **Card bill** (opens the card sheet). Income has three kinds: **Income**, **Refund / payback** (an income entry in a spending or commitment category; it lowers that category's spending and is not income), and **From savings** (an income entry in a savings category; it lowers net savings and is not income).
+- **Approved change (owner, 2026-12-06, D12):** Several transactions can be selected and moved to another category at once. Expenses cannot move to income categories, card purchases cannot move to savings, and card bill payments and reconciliation entries cannot be moved.
 - Preserve calculator-style amount entry and Indian currency formatting.
 - Store savings contributions using the reserved savings categories.
 - Search by category, note, or amount; filter by type and date range.
@@ -106,6 +108,7 @@ Drive backup is recovery, not live synchronization. Analysis is based on recorde
 - Reserved/system category protections remain in place; unused status does not automatically make a system category deletable.
 - **Approved (owner, 2026-11-12):** An inactive category is excluded from new-entry selection but remains visible on existing records; an edited entry keeps its current category. Treat transaction, budget, and recurring-rule references as usage; do not silently delete dependent records.
 - **Approved (owner, 2026-11-12):** A category cannot be made inactive while an active (not paused) recurring rule uses it. The app names the rules and asks the user to pause them or move them to another category first; it never pauses or deletes a rule itself.
+- **Approved change (owner, 2026-12-06, D12):** Every category has one kind: **Needs**, **Wants**, **Commitment**, **Savings**, or **Income**. Needs and wants are spending (`expense` categories with a needs/wants group); commitments and savings are outflows that are not spending. Users may create their own savings categories (for example SIP or investments). Built-in categories keep the type their features need.
 
 ### FR-04: Dashboard and Financial Summaries
 
@@ -113,6 +116,8 @@ Drive backup is recovery, not live synchronization. Analysis is based on recorde
 - Preserve budget alerts and navigation to supporting records.
 - Describe aggregate card information without implying separate card-account accounting.
 - **Approved change (owner, 2026-11-14, D11):** The "On your card" chip is tappable. It opens a card sheet with the outstanding card amount, a form to record a card bill payment (amount up to what was unpaid on the payment date and what is unpaid now; date not in the future, default today), and the card purchases and payments behind the amount. Tapping an entry opens it for editing. Bill payments are listed as "Card payment"; ordinary bills (for example recharges) remain normal spending.
+- **Approved change (owner, 2026-12-06, D12):** When a bill payment is larger than the card purchases logged by its date, the card sheet lists recent spending (60 days, not yet on the card) with checkboxes. Ticked entries become card purchases; any amount still unmatched is saved as "Untracked card spending" in a spending category the user picks. Everything is saved together. The card sheet opens from the Dashboard chip, the FAB, the entry sheet, and the Today card.
+- **Approved change (owner, 2026-12-06, D12):** The Dashboard shows **Spending** (needs + wants) instead of Expenses, and "Where did your money go?" lists needs, wants, commitments, and savings, plus card bills paid (not added again). A **Today** card (current month only) shows yesterday's entries with "Add missed", recurring entries added today, the card amount with "Pay bill", and quick actions; "Done for today" folds it until the next day.
 - Equivalent metrics for the same period must use the approved definitions in Section 6.
 
 ### FR-05: Monthly Budgets
@@ -124,6 +129,8 @@ Drive backup is recovery, not live synchronization. Analysis is based on recorde
 - Copy limits to the next month, overwriting matching target categories while preserving unrelated target budgets.
 - Confirm overwrite consequences. Copying is not a money transfer or unused-allowance rollover.
 - **Approved change (owner, 2026-11-14, D11):** The Budgets screen and Analysis Overview show one shared budget summary: Day-to-day, Commitments, and Savings, each as "spent of limit", plus the amount spent in categories without a budget. Each type's spent plus unbudgeted amount equals that type's month total, so the summary adds up to the Dashboard expenses. The allocation strip is labelled "Not yet budgeted" and states that available money is carry-forward plus the month's income.
+- **Approved change (owner, 2026-12-06, D12, amends D11):** The shared summary has four groups: Needs, Wants, Commitments, and Savings; its total line is spending (needs + wants). Money available to budget is the month's **take-home pay**, never carry-forward or savings already held. Budgets shows what is budgeted by group against the saved take-home.
+- **Approved change (owner, 2026-12-06, D12):** Budget **preset chips**, from most saving to most spending (Max saver, Conservative, Balanced, Relaxed, More spending), plan a month from take-home: commitments first (active recurring amounts, else the 3-month average), then the preset's savings share, then the rest split into needs and wants. Each group is shared over its active categories by the last 3 months' amounts (equally without history), rounded to ₹100. Applying lists new and replaced limits and needs confirmation; other budgets are kept.
 
 ### FR-06: Savings
 
@@ -164,6 +171,7 @@ Drive backup is recovery, not live synchronization. Analysis is based on recorde
   - Reconcile includes the card amount still unpaid in expected bank balance, because card purchases leave the bank only when the bill is paid.
   - **Owner-approved savings reconciliation:** exclude cumulative savings held in separate accounts from expected bank balance. Ask for the actual combined savings and emergency-fund balance, and record only the confirmed difference. A decrease is classified by the user as spent or lost, or transferred back to the bank. A bank discrepancy is adjusted only with explicit confirmation; prior reconciliation records and transactions are not silently changed.
   - Plan Ahead reports a failed budget save and keeps the entered value.
+- **Approved change (owner, 2026-12-06, D12):** Plan Ahead first asks the next month's take-home pay (suggested from the last plan or the reviewed month's income) and offers the budget presets; setting each category by hand stays available. Settings → **Monthly review** lists recent months and opens the review for any of them again; a repeated reconcile records only the gap left after earlier adjustments.
 - **Pending review:** Any other month-end workflow or accounting change.
 - Investigate review eligibility, completion, reminders, repeat reconciliation, and adjustment duplication before proposing changes.
 - Do not claim that completed reviews make months immutable.
@@ -183,6 +191,7 @@ Drive backup is recovery, not live synchronization. Analysis is based on recorde
 - **Deferred enhancements:** The owner considers the existing functionality sufficient for now. Preserve it; do not expand backup coverage, encryption, or recovery design in this phase.
 - Preserve optional Google Drive backup, metadata preview, confirmed replacement restore, and conditional automatic backup attempts.
 - Preserve CSV import/export and disclose that CSV is not a complete backup.
+- **Approved change (owner, 2026-12-06, D12):** CSV adds a **Payment method** column so card purchases and card bill payments survive export and import. Backup schema v7 adds take-home plans.
 - Disconnecting Google must not delete local records or remote backups.
 - Disclose current exclusions: reconciliation records, review completion, onboarding, lock settings, Google session, and backup preferences.
 - Keep existing backup safety checks and backward compatibility. A concrete data-loss defect must still be reported rather than dismissed as deferred enhancement work.
@@ -203,13 +212,16 @@ The owner approved the financial baseline below. This approval does not mean all
 
 | Concept | Definition |
 |---|---|
-| Income | Income-type transactions |
-| Consumption spending | Expense entries excluding reserved savings and credit-card bill payments |
-| Savings contributions | Expense entries in reserved savings categories |
+| Income | Income-type transactions in income categories. Refunds and money moved back from savings are not income (D12) |
+| Consumption spending | Expense entries excluding savings and credit-card bill payments, net of refunds |
+| Spending (D12) | Consumption in needs and wants categories, that is consumption outside commitment categories. The Dashboard, Transactions, Analysis, and budget totals call this "Spending" |
+| Refund (D12) | An income entry in a spending or commitment category. It lowers that category's consumption |
+| Savings contributions | Expense entries in savings categories (reserved and user-created), net of money moved back from savings (income entries in savings categories) |
 | Monthly net | Income minus consumption minus savings |
 | Carry-forward | Cumulative income minus consumption, plus confirmed savings increases and minus confirmed savings spent or lost, before the selected month |
 | Lifetime balance | Cumulative income minus consumption, plus confirmed savings increases and minus confirmed savings spent or lost, through today |
-| Commitments | Consumption in commitment categories |
+| Commitments | Consumption in commitment categories. An outflow, not spending (D12) |
+| Available to budget (D12) | The month's take-home pay. Carry-forward and savings already held are never available to budget |
 | Outstanding card amount | Aggregate recorded card purchases minus bill payments, floored at zero |
 | Budget copying | Copy limits; do not transfer money |
 
@@ -377,6 +389,7 @@ Proposed acceptance checks:
 | D9 | **Decided 2026-11-12:** remove crash reporting (Firebase Crashlytics); the app sends no diagnostics. Privacy policy, Data safety form, and store disclosures still need to be completed before submission. |
 | D10 | Explained: Practical readiness checks; detailed thresholds remain unapproved. |
 | D11 | **Approved 2026-11-14:** "Paid with credit card" checkbox on expenses; tappable "On your card" chip with a card sheet that records bill payments on their date (amends D8's month-end-only rule); one shared budget summary on Budgets and Analysis; Trends replaces savings rate, weekday pattern, and budget pace with category changes and top-five category trend. See [ADR-0010](knowledge-base/decisions/0010-card-dues-budget-summary-trends.md). |
+| D12 | **Approved 2026-12-06 (owner asked for all of it in one change):** needs / wants / commitment / savings category kinds and user savings categories; spending = needs + wants; refunds and money moved back from savings are not income; budgets from take-home with preset chips (never carry-forward or savings); card bill matching with checkboxes and untracked card spending; one entry point for every money movement and a Today card; bulk category moves; take-home in the monthly review and redo from Settings; CSV payment method; backup v7; reconciliation amounts rounded to paise. Family transfers are commitments; one combined card amount stays. See [ADR-0012](knowledge-base/decisions/0012-money-groups-take-home-card-matching.md). |
 | Execution | Approved now: PRD update only. No app implementation changes authorized in this step. |
 
 ## 16. Supporting References

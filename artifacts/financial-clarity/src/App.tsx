@@ -13,6 +13,7 @@ import { Navigation } from '@/components/Navigation';
 import { FAB } from '@/components/FAB';
 import { TransactionSheet } from '@/components/TransactionSheet';
 import { BudgetSheet } from '@/components/BudgetSheet';
+import { CardDuesSheet } from '@/components/card/CardDuesSheet';
 import { LockScreen } from '@/components/LockScreen';
 import { OnboardingFlow } from '@/components/onboarding/OnboardingFlow';
 import { MonthEndReviewFlow } from '@/components/month-end/MonthEndReviewFlow';
@@ -44,7 +45,7 @@ function normalizeRouterBase(baseUrl: string) {
 function AppLayout({ quarantined }: { quarantined: QuarantineReport[] }) {
   const { isReady, isLocked } = useSecurity();
   const { setSuppressAutoOpen } = useMonthEndReview();
-  const { processRecurring } = useFinance();
+  const { processRecurring, isCardSheetOpen, openCardSheet, closeCardSheet } = useFinance();
   const [needsOnboarding, setNeedsOnboarding] = useState<boolean>(() => !isOnboardingComplete());
 
   const showOnboarding = !isLocked && needsOnboarding;
@@ -103,6 +104,7 @@ function AppLayout({ quarantined }: { quarantined: QuarantineReport[] }) {
       {!showOnboarding && <FAB />}
       <TransactionSheet />
       <BudgetSheet />
+      <CardDuesSheet open={isCardSheetOpen} onOpenChange={open => (open ? openCardSheet() : closeCardSheet())} />
       {!showOnboarding && <MonthEndReviewFlow />}
       {showOnboarding && (
         <OnboardingFlow onComplete={() => setNeedsOnboarding(false)} />

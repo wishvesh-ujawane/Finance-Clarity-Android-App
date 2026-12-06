@@ -11,6 +11,7 @@ import { useFinance } from '@/context/FinanceContext';
 import { SYSTEM_ADJUSTMENT_CATEGORY_IDS, type Category } from '@/lib/types';
 import { suggestBudgetForCategory } from '@/lib/month-end-review';
 import { isCategoryActive } from '@/lib/category-rules';
+import { BudgetPlanPanel } from '@/components/BudgetPlanPanel';
 
 interface Props {
   reviewMonth: string;
@@ -34,8 +35,12 @@ const CATEGORY_TYPE_ORDER: Record<Category['type'], number> = {
 const SYSTEM_CATEGORY_IDS: ReadonlySet<string> = new Set(SYSTEM_ADJUSTMENT_CATEGORY_IDS);
 
 export function MonthEndBudgetCard({ reviewMonth, onFinished }: Props) {
-  const { transactions, categories, budgets, addBudget, getTotalIncome } = useFinance();
+  const { transactions, categories, budgets, addBudget, getTotalIncome, getTakeHome, categoryKinds: kinds } = useFinance();
   const nextMonth = useMemo(() => addMonths(reviewMonth, 1), [reviewMonth]);
+  // First the take-home and a preset for next month, then (optionally) one
+  // category at a time.
+  const [phase, setPhase] = useState<'take-home' | 'categories'>('take-home');
+  const [planApplied, setPlanApplied] = useState(false);
 
   const steps = useMemo<Step[]>(() => {
     // Inactive categories are not offered for new budgets (PRD FR-03); one
@@ -55,26 +60,36 @@ export function MonthEndBudgetCard({ reviewMonth, onFinished }: Props) {
       const existing = budgets.find(b => b.categoryId === cat.id && b.month === nextMonth);
       return {
         category: cat,
-        suggested: suggestBudgetForCategory(cat.id, reviewMonth, transactions),
+        suggested: suggestBudgetForCategory(cat.id, reviewMonth, transactions, undefined, kinds),
         existingBudgetId: existing?.id ?? null,
         existingLimit: existing?.limit ?? null,
       };
     });
-  }, [categories, budgets, transactions, reviewMonth, nextMonth]);
+  }, [categories, budgets, transactions, reviewMonth, nextMonth, kinds]);
 
   const total = steps.length;
   const [idx, setIdx] = useState(0);
   const [direction, setDirection] = useState<1 | -1>(1);
   const [saveError, setSaveError] = useState('');
-  // Per-step input value keyed by categoryId. Prefill on first render.
-  const [values, setValues] = useState<Record<string, string>>(() => {
+  // Per-step input value keyed by categoryId. Prefilled from the saved limit
+  // (for example one set by a preset) or the suggestion.
+  const initialValues = (): Record<string, string> => {
     const initial: Record<string, string> = {};
     for (const s of steps) {
       const prefill = s.existingLimit ?? s.suggested;
       initial[s.category.id] = prefill !== null && prefill > 0 ? String(prefill) : '';
     }
     return initial;
-  });
+  };
+  const [values, setValues] = useState<Record<string, string>>(initialValues);
+
+  const startCategories = () => {
+    setValues(initialValues());
+    setIdx(0);
+    setDirection(1);
+    setSaveError('');
+    setPhase('categories');
+  };
 
   // Live-updating total of all next-month budgets. Reacts to addBudget writes.
   const budgetedTotal = useMemo(
@@ -84,8 +99,13 @@ export function MonthEndBudgetCard({ reviewMonth, onFinished }: Props) {
     [budgets, nextMonth]
   );
 
-  // Reference denominator for the progress bar — last month's income.
-  const referenceIncome = useMemo(() => getTotalIncome(reviewMonth), [getTotalIncome, reviewMonth]);
+  // Reference denominator for the progress bar: next month's take-home, else
+  // last month's income.
+  const takeHome = getTakeHome(nextMonth);
+  const referenceIncome = useMemo(
+    () => takeHome ?? getTotalIncome(reviewMonth),
+    [takeHome, getTotalIncome, reviewMonth],
+  );
 
   // Detect "just saved" deltas so we can flash a +₹X chip and pulse the bar.
   const prevTotalRef = useRef(budgetedTotal);
@@ -98,6 +118,28 @@ export function MonthEndBudgetCard({ reviewMonth, onFinished }: Props) {
     const t = window.setTimeout(() => setDelta(0), 1400);
     return () => window.clearTimeout(t);
   }, [budgetedTotal]);
+
+  if (phase === 'take-home') {
+    return (
+      <div className="flex h-full flex-col" data-testid="month-end-take-home">
+        <div className="flex-1 overflow-y-auto pb-2">
+          <BudgetPlanPanel month={nextMonth} onApplied={() => setPlanApplied(true)} />
+        </div>
+        <div className="flex flex-wrap items-center justify-end gap-2 pt-3">
+          {total > 0 && (
+            <Button variant="secondary" size="sm" onClick={startCategories} data-testid="month-end-set-each">
+              {planApplied ? 'Review each category' : 'Set each category myself'}
+              <ArrowRight className="h-4 w-4" />
+            </Button>
+          )}
+          <Button size="sm" onClick={onFinished} disabled={!planApplied} data-testid="month-end-plan-finish">
+            <Check className="h-4 w-4" />
+            Finish
+          </Button>
+        </div>
+      </div>
+    );
+  }
 
   if (total === 0) {
     return (

@@ -14,10 +14,14 @@ interface MonthEndReviewContextValue {
   pendingMonth: string | null;
   /** Current storage state for `pendingMonth`. */
   pendingState: ReviewState;
+  /** Month the open review is for: a month chosen in Settings, else `pendingMonth`. */
+  reviewMonth: string | null;
   /** True while the modal is visible. */
   isOpen: boolean;
   /** Explicitly open the modal for the pending month. */
   open: () => void;
+  /** Open (or redo) the review for any past month, from Settings. */
+  openFor: (month: string) => void;
   /** Close via the header X — same effect as Skip: banner stays up. */
   dismiss: () => void;
   /** Close via footer Skip — banner stays up until user completes review. */
@@ -34,6 +38,7 @@ const MonthEndReviewContext = createContext<MonthEndReviewContextValue | null>(n
 export function MonthEndReviewProvider({ children }: { children: ReactNode }) {
   const { transactions, lastChangedAt } = useFinance();
   const [isOpen, setIsOpen] = useState(false);
+  const [chosenMonth, setChosenMonth] = useState<string | null>(null);
   const [suppressAutoOpen, setSuppressAutoOpen] = useState(true);
   // Bumped when review state changes locally so the pendingMonth memo re-runs.
   const [reviewRev, setReviewRev] = useState(0);
@@ -57,36 +62,50 @@ export function MonthEndReviewProvider({ children }: { children: ReactNode }) {
     if (suppressAutoOpen) return;
     if (!pendingMonth) return;
     if (pendingState !== 'pending') return;
+    setChosenMonth(null);
     setIsOpen(true);
   }, [suppressAutoOpen, pendingMonth, pendingState]);
 
+  const reviewMonth = chosenMonth ?? pendingMonth;
+
   const open = useCallback(() => {
-    if (pendingMonth) setIsOpen(true);
+    if (!pendingMonth) return;
+    setChosenMonth(null);
+    setIsOpen(true);
   }, [pendingMonth]);
 
-  const dismiss = useCallback(() => {
-    if (pendingMonth) markReviewDismissedForNow(pendingMonth);
-    setReviewRev(r => r + 1);
-    setIsOpen(false);
-  }, [pendingMonth]);
+  const openFor = useCallback((month: string) => {
+    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return;
+    setChosenMonth(month);
+    setIsOpen(true);
+  }, []);
 
-  const skip = useCallback(() => {
-    if (pendingMonth) markReviewSkipped(pendingMonth);
+  // A redone review that is closed early keeps its earlier state.
+  const close = useCallback((mark?: (month: string) => void) => {
+    if (reviewMonth && mark && !(chosenMonth && getReviewState(chosenMonth) === 'completed')) mark(reviewMonth);
     setReviewRev(r => r + 1);
     setIsOpen(false);
-  }, [pendingMonth]);
+    setChosenMonth(null);
+  }, [reviewMonth, chosenMonth]);
+
+  const dismiss = useCallback(() => close(markReviewDismissedForNow), [close]);
+
+  const skip = useCallback(() => close(markReviewSkipped), [close]);
 
   const complete = useCallback(() => {
-    if (pendingMonth) markReviewCompleted(pendingMonth);
+    if (reviewMonth) markReviewCompleted(reviewMonth);
     setReviewRev(r => r + 1);
     setIsOpen(false);
-  }, [pendingMonth]);
+    setChosenMonth(null);
+  }, [reviewMonth]);
 
   const value: MonthEndReviewContextValue = {
     pendingMonth,
     pendingState,
+    reviewMonth,
     isOpen,
     open,
+    openFor,
     dismiss,
     skip,
     complete,
