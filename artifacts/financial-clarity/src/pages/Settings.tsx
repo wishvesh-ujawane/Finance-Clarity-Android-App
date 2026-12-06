@@ -1,11 +1,12 @@
 import { useState } from 'react';
 import { Link } from 'wouter';
-import { ChevronRight, Cloud, Heart, MessageCircle, PiggyBank, Repeat, Shapes, Sparkles } from 'lucide-react';
+import { CalendarCheck, ChevronRight, Cloud, Heart, MessageCircle, PiggyBank, Repeat, Shapes, Sparkles } from 'lucide-react';
 import { useFinance } from '@/context/FinanceContext';
 import { useBackup } from '@/context/BackupContext';
 import { formatAmount } from '@/lib/finance-utils';
 import { FeedbackSheet } from '@/components/FeedbackSheet';
 import { ProfileAvatar } from '@/components/ProfileAvatar';
+import { MonthlyReviewPicker } from '@/components/month-end/MonthlyReviewPicker';
 
 function SectionLabel({ children }: { children: React.ReactNode }) {
   return (
@@ -19,6 +20,7 @@ export default function Settings() {
   const { recurringExpenses, savingsGoal } = useFinance();
   const { user } = useBackup();
   const [feedbackOpen, setFeedbackOpen] = useState(false);
+  const [reviewPickerOpen, setReviewPickerOpen] = useState(false);
 
   const activeRecurringCount = recurringExpenses.filter(r => r.active).length;
   const hasSavingsTarget = savingsGoal.goal.monthly > 0 || savingsGoal.goal.annual > 0
@@ -54,7 +56,7 @@ export default function Settings() {
           </div>
           <div className="flex-1 min-w-0">
             <p className="text-sm font-medium text-foreground">Manage Categories</p>
-            <p className="text-xs text-muted-foreground">Create, update, and delete your category list.</p>
+            <p className="text-xs text-muted-foreground">Mark each category as needs, wants, commitment, or savings.</p>
           </div>
           <ChevronRight size={16} className="text-muted-foreground flex-shrink-0" />
         </Link>
@@ -100,6 +102,24 @@ export default function Settings() {
           </div>
           <ChevronRight size={16} className="text-muted-foreground flex-shrink-0" />
         </Link>
+
+        <div className="border-t border-border" />
+
+        <button
+          type="button"
+          onClick={() => setReviewPickerOpen(true)}
+          data-testid="settings-monthly-review"
+          className="w-full min-h-14 flex items-center gap-3 px-5 py-3 text-left hover:bg-muted/40 transition-colors"
+        >
+          <div className="w-10 h-10 rounded-xl bg-accent/10 text-accent flex items-center justify-center flex-shrink-0">
+            <CalendarCheck size={18} />
+          </div>
+          <div className="flex-1 min-w-0">
+            <p className="text-sm font-medium text-foreground">Monthly review</p>
+            <p className="text-xs text-muted-foreground">Redo a month&rsquo;s review, take-home, and budgets.</p>
+          </div>
+          <ChevronRight size={16} className="text-muted-foreground flex-shrink-0" />
+        </button>
       </div>
 
       {/* Privacy & Data */}
@@ -168,6 +188,7 @@ export default function Settings() {
       </div>
 
       <FeedbackSheet open={feedbackOpen} onOpenChange={setFeedbackOpen} />
+      {reviewPickerOpen && <MonthlyReviewPicker open={reviewPickerOpen} onOpenChange={setReviewPickerOpen} />}
     </div>
   );
 }

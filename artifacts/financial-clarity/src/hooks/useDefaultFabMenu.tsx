@@ -1,14 +1,16 @@
 import { useMemo } from 'react';
-import { Minus, Plus, PiggyBank, Target } from 'lucide-react';
+import { CreditCard, Minus, Plus, PiggyBank, Target } from 'lucide-react';
 import { useFabMenu, type FabMenuItem } from '@/context/FabContext';
 import { useFinance } from '@/context/FinanceContext';
 
 /**
- * Registers the standard 4-option FAB speed-dial for the primary screens
- * (Dashboard, Transactions, Budgets):
+ * Registers the standard FAB speed-dial for the primary screens
+ * (Dashboard, Transactions, Budgets). Every way money moves starts here:
  *
  * - Add expense  → Add Transaction sheet in `expense` mode
- * - Add income   → Add Transaction sheet in `income` mode
+ * - Add income   → Add Transaction sheet in `income` mode (also refunds and
+ *   money moved back from savings)
+ * - Pay card bill → "On your card" sheet (global, mounted in App.tsx)
  * - Add budget   → Add Budget sheet (global, mounted in App.tsx)
  * - Add savings  → Add Transaction sheet in `save` mode
  *
@@ -22,7 +24,7 @@ import { useFinance } from '@/context/FinanceContext';
  * depth exceeded"), which crashes the screen to a blank state.
  */
 export function useDefaultFabMenu() {
-  const { openSheet, openBudgetSheet } = useFinance();
+  const { openSheet, openBudgetSheet, openCardSheet } = useFinance();
 
   const items = useMemo<FabMenuItem[]>(
     () => [
@@ -41,6 +43,13 @@ export function useDefaultFabMenu() {
         className: 'bg-income text-hero-foreground',
       },
       {
+        onClick: () => openCardSheet(),
+        label: 'Pay card bill',
+        icon: <CreditCard size={20} strokeWidth={2.5} />,
+        testId: 'fab-menu-card',
+        className: 'bg-hero text-hero-foreground',
+      },
+      {
         onClick: () => openBudgetSheet(),
         label: 'Add budget',
         icon: <Target size={20} strokeWidth={2.5} />,
@@ -55,7 +64,7 @@ export function useDefaultFabMenu() {
         className: 'bg-savings text-hero-foreground',
       },
     ],
-    [openSheet, openBudgetSheet],
+    [openSheet, openBudgetSheet, openCardSheet],
   );
 
   useFabMenu(items, 'fab-add');

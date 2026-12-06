@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo } from 'react';
 import { useLocation } from 'wouter';
 import { motion } from 'framer-motion';
 import {
@@ -10,17 +10,15 @@ import { useDefaultFabMenu } from '@/hooks/useDefaultFabMenu';
 import { CategoryIcon } from '@/components/CategoryIcon';
 import { ConnectDriveBanner } from '@/components/ConnectDriveBanner';
 import { MonthEndReviewBanner } from '@/components/MonthEndReviewBanner';
-import { CardDuesSheet } from '@/components/card/CardDuesSheet';
 import { CardPurchaseBadge } from '@/components/card/CardPurchaseBadge';
 import { PeriodSelector } from '@/components/PeriodSelector';
+import { TodayCard } from '@/components/TodayCard';
 import { cn } from '@/lib/utils';
 import {
   addMonths, formatAmount, formatDateLabel, formatMonthLabel, localDateStr,
 } from '@/lib/finance-utils';
-import { SAVINGS_CATEGORY_IDS } from '@/lib/types';
-import { consumptionBetween, isCardBillPayment, isCardPurchase } from '@/lib/domain/finance-metrics';
-
-const SAVINGS_CATEGORY_ID_SET: ReadonlySet<string> = new Set(SAVINGS_CATEGORY_IDS);
+import { cardBillPaymentsIn, isCardBillPayment, isCardPurchase, isRefund, isSavingsContribution, isSavingsWithdrawal } from '@/lib/domain/finance-metrics';
+import { spendingBetween } from '@/lib/domain/money-groups';
 
 function prevMonth(month: string): string {
   return addMonths(month, -1);
@@ -33,8 +31,8 @@ export default function Dashboard() {
   const {
     transactions, categories, budgets, selectedMonth,
     getTotalIncome, getTotalExpenses, getBalance, getCarryForward, getNetBalanceToDate, getOutstandingCardBalance, getSpentForCategory,
-    getTotalCommitments, getTotalDayToDay, getTotalSavings,
-    openEditSheet,
+    getGroupTotals, categoryKinds: kinds,
+    openEditSheet, openCardSheet,
   } = useFinance();
 
   useDefaultFabMenu();
@@ -50,10 +48,10 @@ export default function Dashboard() {
     () => transactions.some(t => isCardPurchase(t) || isCardBillPayment(t)),
     [transactions]
   );
-  const [cardSheetOpen, setCardSheetOpen] = useState(false);
   // Per-month figures (these DO change with the month picker).
   const balance = getBalance(selectedMonth);
   const income = getTotalIncome(selectedMonth);
+  // Spending is needs + wants; commitments and savings are outflows (PRD §6, D12).
   const expenses = getTotalExpenses(selectedMonth);
   const carryForward = getCarryForward(selectedMonth);
 
@@ -66,14 +64,14 @@ export default function Dashboard() {
   );
 
   // Today's spend + avg per day (current month: through today; past months: through last day of month)
-  // Consumption only (PRD §6): savings contributions and card bill payments are not spend.
+  // Spending only (PRD §6): commitments, savings, and card bill payments are not spend.
   const { todaySpend, avgPerDay } = useMemo(() => {
-    const today = isCurrentMonth ? consumptionBetween(monthTransactions, todayKey, todayKey) : 0;
+    const today = isCurrentMonth ? Math.max(0, spendingBetween(monthTransactions, categories, todayKey, todayKey, { kinds })) : 0;
     const [yStr, mStr] = selectedMonth.split('-').map(Number);
     const monthLastDay = new Date(yStr, mStr, 0).getDate();
     const days = isCurrentMonth ? Math.max(1, new Date().getDate()) : monthLastDay;
     return { todaySpend: today, avgPerDay: expenses / days };
-  }, [monthTransactions, isCurrentMonth, todayKey, selectedMonth, expenses]);
+  }, [monthTransactions, categories, kinds, isCurrentMonth, todayKey, selectedMonth, expenses]);
 
   // Income category ids (used for transaction styling + skipping in budget alerts)
   const incomeCategoryIds = useMemo(
@@ -81,29 +79,38 @@ export default function Dashboard() {
     [categories]
   );
 
-  // Three-bucket outflow breakdown for the "Where did your money go?" card.
-  const monthDayToDay = getTotalDayToDay(selectedMonth);
-  const monthCommitments = getTotalCommitments(selectedMonth);
-  const monthSavings = getTotalSavings(selectedMonth);
-  const bucketTotal = monthDayToDay + monthCommitments + monthSavings;
+  // Every rupee out by group for the "Where did your money go?" card.
+  const groups = getGroupTotals(selectedMonth);
+  const cardBillsPaid = cardBillPaymentsIn(transactions, selectedMonth);
+  const bucketTotal = groups.needs + groups.wants + groups.commitments + groups.savings;
   const bucketRows = useMemo(() => {
-    const safePct = (v: number) => (bucketTotal > 0 ? (v / bucketTotal) * 100 : 0);
+    const safePct = (v: number) => (bucketTotal > 0 ? (Math.max(0, v) / bucketTotal) * 100 : 0);
     return [
       {
-        key: 'day-to-day' as const,
-        label: 'Day-to-day',
-        value: monthDayToDay,
-        pct: safePct(monthDayToDay),
+        key: 'needs' as const,
+        label: 'Needs',
+        value: groups.needs,
+        pct: safePct(groups.needs),
         href: '/transactions',
         barClass: 'bg-warning-fill',
         dotClass: 'bg-warning-fill',
         amountClass: 'text-foreground',
       },
       {
+        key: 'wants' as const,
+        label: 'Wants',
+        value: groups.wants,
+        pct: safePct(groups.wants),
+        href: '/transactions',
+        barClass: 'bg-spending',
+        dotClass: 'bg-spending',
+        amountClass: 'text-foreground',
+      },
+      {
         key: 'commitments' as const,
         label: 'Commitments',
-        value: monthCommitments,
-        pct: safePct(monthCommitments),
+        value: groups.commitments,
+        pct: safePct(groups.commitments),
         href: '/transactions',
         barClass: 'bg-accent',
         dotClass: 'bg-accent',
@@ -112,15 +119,15 @@ export default function Dashboard() {
       {
         key: 'savings' as const,
         label: 'Savings',
-        value: monthSavings,
-        pct: safePct(monthSavings),
+        value: groups.savings,
+        pct: safePct(groups.savings),
         href: '/transactions',
         barClass: 'bg-savings',
         dotClass: 'bg-savings',
         amountClass: 'text-savings',
       },
     ];
-  }, [monthDayToDay, monthCommitments, monthSavings, bucketTotal]);
+  }, [groups.needs, groups.wants, groups.commitments, groups.savings, bucketTotal]);
 
   // Budget alert chips: per-budget pct > 75. For commitment and savings
   // categories, hitting 100% is GOOD (fully paid / fully funded) so those
@@ -177,6 +184,8 @@ export default function Dashboard() {
       </div>
 
       <motion.div variants={container} initial="hidden" animate="show" className="space-y-4">
+        {isCurrentMonth && <TodayCard />}
+
         {/* Balance Hero */}
         <motion.div variants={item} className="rounded-2xl bg-hero text-hero-foreground p-5 relative overflow-hidden" data-testid="balance-card">
           <div className="absolute -right-8 -top-8 w-40 h-40 rounded-full bg-hero-foreground/5 pointer-events-none" />
@@ -198,7 +207,7 @@ export default function Dashboard() {
           {(cardDebt > 0 || hasCardActivity) && (
             <button
               type="button"
-              onClick={() => setCardSheetOpen(true)}
+              onClick={openCardSheet}
               className="tap-target inline-flex items-center gap-1.5 bg-hero-foreground/10 hover:bg-hero-foreground/15 rounded-full px-3 py-1 mb-2 transition-colors"
               data-testid="card-debt-chip"
               aria-label={`${formatAmount(cardDebt)} on your card. Open card details to record a bill payment.`}
@@ -216,7 +225,7 @@ export default function Dashboard() {
             Spent {formatAmount(todaySpend)} today · avg {formatAmount(Math.round(avgPerDay))}/day
           </p>
 
-          {/* 2×2 stats grid: Income / Expenses / Carry-forward / {Month} Balance */}
+          {/* 2×2 stats grid: Income / Spending / Carry-forward / {Month} Balance */}
           <div className="grid grid-cols-2 gap-3 pt-3 border-t border-hero-foreground/10">
             <div>
               <div className="flex items-center gap-1 mb-0.5">
@@ -228,9 +237,10 @@ export default function Dashboard() {
             <div>
               <div className="flex items-center gap-1 mb-0.5">
                 <ArrowDown size={10} className="text-spending-on-hero" />
-                <p className="text-[11px] text-hero-foreground/60">Expenses</p>
+                <p className="text-[11px] text-hero-foreground/60">Spending</p>
               </div>
               <p className="amount text-sm font-bold text-spending-on-hero truncate" data-testid="expenses-amount">{formatAmount(expenses)}</p>
+              <p className="text-[11px] text-hero-foreground/60 mt-0.5 truncate">needs + wants</p>
             </div>
             <div>
               <div className="flex items-center gap-1 mb-0.5">
@@ -302,15 +312,16 @@ export default function Dashboard() {
           </motion.div>
         )}
 
-        {/* Where did your money go? — three buckets (day-to-day / commitments / savings)
-            Replaces the former Spending-by-Category donut, which moved to Analysis so
-            users can filter it by period. This view keeps the Dashboard focused on the
-            three-bucket mental model instead of 10+ category slices. */}
+        {/* Where did your money go? — every rupee out by group (needs / wants /
+            commitments / savings). Spending is needs + wants; commitments and
+            savings are outflows, not spending (PRD §6, D12). Card bill
+            payments are listed but not added, because their purchases were
+            already counted. */}
         <motion.div variants={item} className="bg-card border border-border rounded-2xl p-5" data-testid="bucket-breakdown">
           <h2 className="text-sm font-bold text-foreground mb-3" style={{ fontFamily: 'var(--font-display)' }}>
             Where did your money go?
           </h2>
-          {bucketTotal === 0 ? (
+          {bucketTotal === 0 && cardBillsPaid === 0 ? (
             <div className="flex flex-col items-center justify-center py-8 text-muted-foreground">
               <p className="text-sm font-medium">No outflow recorded this month</p>
               <p className="text-xs mt-1">Add a transaction to see your breakdown</p>
@@ -345,8 +356,22 @@ export default function Dashboard() {
               ))}
               <div className="pt-2 border-t border-border flex items-center justify-between">
                 <span className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">Total outflow</span>
-                <span className="amount text-sm font-bold text-foreground whitespace-nowrap">{formatAmount(bucketTotal)}</span>
+                <span className="amount text-sm font-bold text-foreground whitespace-nowrap" data-testid="bucket-total">{formatAmount(bucketTotal)}</span>
               </div>
+              {cardBillsPaid > 0 && (
+                <button
+                  type="button"
+                  onClick={openCardSheet}
+                  className="w-full min-h-12 flex items-center justify-between gap-3 rounded-xl px-2 -mx-2 py-2 text-left hover:bg-muted/40 transition-colors"
+                  data-testid="bucket-card-bills"
+                >
+                  <span className="flex items-center gap-2 min-w-0">
+                    <CreditCard size={14} className="text-muted-foreground flex-shrink-0" aria-hidden="true" />
+                    <span className="text-xs text-muted-foreground">Card bills paid (already counted when you spent)</span>
+                  </span>
+                  <span className="amount text-sm font-semibold text-foreground whitespace-nowrap">{formatAmount(cardBillsPaid)}</span>
+                </button>
+              )}
             </div>
           )}
         </motion.div>
@@ -405,19 +430,23 @@ export default function Dashboard() {
                             </div>
                             <div className="flex items-center gap-1 flex-shrink-0">
                               {(() => {
-                                const isSavings = t.type === 'expense' && SAVINGS_CATEGORY_ID_SET.has(t.categoryId);
+                                const isSavings = isSavingsContribution(t, kinds);
                                 const isPayment = isCardBillPayment(t);
-                                const colorClass = t.type === 'income'
-                                  ? 'text-income'
-                                  : isSavings
-                                    ? 'text-savings'
-                                    : isPayment
-                                      ? 'text-foreground'
-                                      : 'text-spending';
+                                const isMovedBack = isSavingsWithdrawal(t, kinds);
+                                const colorClass = isMovedBack
+                                  ? 'text-savings'
+                                  : t.type === 'income'
+                                    ? 'text-income'
+                                    : isSavings
+                                      ? 'text-savings'
+                                      : isPayment
+                                        ? 'text-foreground'
+                                        : 'text-spending';
                                 const prefix = t.type === 'income' ? '+' : isSavings ? '↗' : isPayment ? '' : '−';
+                                const suffix = isRefund(t, kinds) ? ' refund' : isMovedBack ? ' from savings' : '';
                                 return (
                                   <span className={cn('amount text-sm font-bold whitespace-nowrap', colorClass)}>
-                                    {prefix}{formatAmount(t.amount)}
+                                    {prefix}{formatAmount(t.amount)}{suffix && <span className="text-[11px] font-medium">{suffix}</span>}
                                   </span>
                                 );
                               })()}
@@ -443,7 +472,6 @@ export default function Dashboard() {
           )}
         </motion.div>
       </motion.div>
-      <CardDuesSheet open={cardSheetOpen} onOpenChange={setCardSheetOpen} />
     </div>
   );
 }

@@ -15,6 +15,7 @@ Use [`../_templates/feature.md`](../_templates/feature.md) for new entries.
 - [recurring-expenses.md](./recurring-expenses.md) — monthly auto-added transactions.
 - [savings-goals.md](./savings-goals.md) — savings targets.
 - [profile.md](./profile.md) — Google account (name, email, photo; sign in, refresh, disconnect) and link to Security.
+- [money-groups-and-plans.md](./money-groups-and-plans.md) — Needs/wants/commitments/savings, take-home budget presets, card bill matching, Today card, bulk move, redo monthly review (D12).
 - [security.md](./security.md) — PIN + biometric lock.
 - [settings.md](./settings.md) — settings landing page.
 - [backup-restore.md](./backup-restore.md) — Google Drive backup / restore, CSV import / export.

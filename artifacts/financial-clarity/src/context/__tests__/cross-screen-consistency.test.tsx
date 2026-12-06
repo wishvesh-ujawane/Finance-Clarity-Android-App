@@ -43,9 +43,10 @@ describe('cross-screen consistency', () => {
     expect(summary.totalIncome).toBe(60000);
     expect(analysis.monthlyIncome).toBe(60000);
 
-    expect(finance.getTotalExpenses(NOV)).toBe(19500);
-    expect(summary.totalExpenses).toBe(19500);
-    expect(analysis.monthlyExpenses).toBe(19500);
+    expect(finance.getTotalExpenses(NOV)).toBe(4500);
+    expect(summary.totalExpenses).toBe(4500);
+    expect(analysis.monthlyExpenses).toBe(4500);
+    expect(summary.totalCommitments).toBe(15000);
 
     expect(finance.getTotalSavings(NOV)).toBe(4000);
     expect(analysis.monthlySavings).toBe(4000);
@@ -54,17 +55,21 @@ describe('cross-screen consistency', () => {
     expect(summary.netFlow).toBe(36500);
   });
 
-  it('commitments and day-to-day add up to consumption on every screen', () => {
+  it('spending (needs + wants) and commitments add up to consumption on every screen (D12)', () => {
     const { finance, analysis } = render();
     expect(finance.getTotalCommitments(NOV)).toBe(15000);
     expect(analysis.monthlyCommitments).toBe(15000);
     expect(finance.getTotalDayToDay(NOV)).toBe(4500);
     expect(analysis.monthlyDayToDay).toBe(4500);
-    expect(analysis.monthlyDayToDayToDate + analysis.monthlyCommitmentsToDate).toBe(analysis.monthlyExpensesToDate);
-    expect(analysis.monthlyExpensesToDate).toBe(19000);
+    expect(analysis.monthlyExpensesToDate).toBe(4000);
+    expect(analysis.monthlyCommitmentsToDate).toBe(15000);
+    const groups = finance.getGroupTotals(NOV);
+    expect(groups.needs + groups.wants).toBe(finance.getTotalExpenses(NOV));
+    expect(groups.commitments).toBe(finance.getTotalCommitments(NOV));
+    expect(groups.savings).toBe(finance.getTotalSavings(NOV));
   });
 
-  it('the Analysis category breakdown adds up to consumption spending', () => {
+  it('the Analysis category breakdown adds up to spending', () => {
     const { finance, analysis } = render();
     const total = analysis.allCategorySpending.reduce((sum, row) => sum + row.amount, 0);
     expect(total).toBe(finance.getTotalExpenses(NOV));
@@ -75,7 +80,7 @@ describe('cross-screen consistency', () => {
     expect(finance.getSpentForCategory('groceries', NOV)).toBe(4500);
     expect(finance.getSpentForCategory('savings-emergency', NOV)).toBe(4000);
     const breakdown = finance.getBudgetBreakdown(NOV);
-    expect(breakdown.dayToDay.spent).toBe(4500);
+    expect(breakdown.needs.spent).toBe(4500);
     expect(breakdown.commitments.spent).toBe(15000);
     expect(breakdown.savings.spent).toBe(4000);
   });
@@ -84,7 +89,8 @@ describe('cross-screen consistency', () => {
     const { finance, analysis } = render();
     const breakdown = finance.getBudgetBreakdown(NOV);
     expect(analysis.budgetBreakdown).toEqual(breakdown);
-    expect(breakdown.dayToDay.spent + breakdown.dayToDay.unbudgeted).toBe(finance.getTotalDayToDay(NOV));
+    expect(breakdown.needs.spent + breakdown.needs.unbudgeted + breakdown.wants.spent + breakdown.wants.unbudgeted)
+      .toBe(finance.getTotalExpenses(NOV));
     expect(breakdown.commitments.spent + breakdown.commitments.unbudgeted).toBe(finance.getTotalCommitments(NOV));
     expect(breakdown.savings.spent + breakdown.savings.unbudgeted).toBe(finance.getTotalSavings(NOV));
   });

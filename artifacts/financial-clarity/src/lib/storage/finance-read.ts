@@ -4,12 +4,13 @@
  * copied to `financial-clarity:backup:<key>:<epoch_ms>` before the valid part
  * is returned, so nothing is dropped silently.
  */
-import type { Budget, Category, MonthReconciliation, RecurringExpense, SavingsGoal, Transaction } from '@/lib/types';
+import type { Budget, BudgetPlan, Category, MonthReconciliation, RecurringExpense, SavingsGoal, Transaction } from '@/lib/types';
 import { FINANCE_STORAGE_KEYS, type FinanceStorageKey } from './finance-storage';
 import { quarantineKey, quarantineKeyPrefix } from './keys';
 import {
   isObject,
   isValidBudget,
+  isValidBudgetPlan,
   isValidCategory,
   isValidReconciliation,
   isValidRecurring,
@@ -23,6 +24,7 @@ export interface StoredFinanceData {
   budgets: Budget[];
   recurringExpenses: RecurringExpense[];
   reconciliations: MonthReconciliation[];
+  budgetPlans: BudgetPlan[];
   /** `null` when nothing usable is stored. */
   savingsGoal: SavingsGoal | null;
 }
@@ -133,6 +135,7 @@ export function readFinanceData(options: FinanceReadOptions = {}): FinanceReadRe
       budgets: readArray('budgets', isValidBudget),
       recurringExpenses: readArray('recurring', isValidRecurring),
       reconciliations: readArray('reconciliations', isValidReconciliation),
+      budgetPlans: readArray('budgetPlans', isValidBudgetPlan),
       savingsGoal: readSavingsGoal(),
     };
     return { ok: true, data, quarantined };

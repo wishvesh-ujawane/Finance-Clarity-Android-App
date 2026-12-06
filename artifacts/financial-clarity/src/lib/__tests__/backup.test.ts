@@ -85,7 +85,7 @@ describe('Backup storage boundary', () => {
     expect(buildBackup().appVersion).toBe(__APP_VERSION__);
   });
 
-  it('round-trips a v6 backup: build, serialize, validate, restore', () => {
+  it('round-trips a v7 backup: build, serialize, validate, restore', () => {
     const categories = [
       { id: 'groceries', name: 'Groceries', icon: 'ShoppingCart', color: '#10B981', type: 'expense', active: true },
       { id: 'old', name: 'Old', icon: 'X', color: '#000000', type: 'expense', active: false },
@@ -97,18 +97,20 @@ describe('Backup storage boundary', () => {
     const budgets = [{ id: 'b1', categoryId: 'groceries', limit: 3000, month: '2026-11' }];
     const recurring = [{ id: 'r1', description: 'Weekly box', amount: 500, categoryId: 'groceries', dayOfMonth: 5, active: true, startMonth: '2026-11', lastGeneratedMonth: '2026-11' }];
     const savingsGoal = { goal: { monthly: 1000, annual: 12000, createdAt: '2026-01-01' }, emergency: { monthly: 0, annual: 0 } };
+    const budgetPlans = [{ month: '2026-12', takeHome: 185000, presetId: 'balanced' }];
     localStorage.setItem('financial-clarity:categories', JSON.stringify(categories));
     localStorage.setItem('financial-clarity:transactions', JSON.stringify(transactions));
     localStorage.setItem('financial-clarity:budgets', JSON.stringify(budgets));
     localStorage.setItem('financial-clarity:recurring', JSON.stringify(recurring));
     localStorage.setItem('financial-clarity:savings-goal', JSON.stringify(savingsGoal));
+    localStorage.setItem('financial-clarity:budget-plans', JSON.stringify(budgetPlans));
 
     const file = JSON.parse(JSON.stringify(buildBackup())) as unknown;
     localStorage.clear();
     const validation = validateBackup(file);
     expect(validation.ok).toBe(true);
     if (!validation.ok) return;
-    expect(validation.backup.schemaVersion).toBe(6);
+    expect(validation.backup.schemaVersion).toBe(7);
     expect(applyBackup(validation.backup)).toMatchObject({ ok: true });
 
     expect(JSON.parse(localStorage.getItem('financial-clarity:categories') ?? '[]')).toEqual(categories);
@@ -116,12 +118,32 @@ describe('Backup storage boundary', () => {
     expect(JSON.parse(localStorage.getItem('financial-clarity:budgets') ?? '[]')).toEqual(budgets);
     expect(JSON.parse(localStorage.getItem('financial-clarity:recurring') ?? '[]')).toEqual(recurring);
     expect(JSON.parse(localStorage.getItem('financial-clarity:savings-goal') ?? 'null')).toEqual(savingsGoal);
+    expect(JSON.parse(localStorage.getItem('financial-clarity:budget-plans') ?? '[]')).toEqual(budgetPlans);
   });
 });
 
 describe('Backup schema versioning', () => {
-  it('current BACKUP_VERSION is 6', () => {
-    expect(BACKUP_VERSION).toBe(6);
+  it('current BACKUP_VERSION is 7', () => {
+    expect(BACKUP_VERSION).toBe(7);
+  });
+
+  it('upgrades a v6 backup with no take-home plans and unchanged entries', () => {
+    const backup = buildBackup() as unknown as { schemaVersion: number; data: Record<string, unknown> };
+    backup.schemaVersion = 6;
+    delete backup.data.budgetPlans;
+    const result = validateBackup(backup);
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.backup.schemaVersion).toBe(7);
+      expect(result.backup.data.budgetPlans).toEqual([]);
+    }
+  });
+
+  it('rejects an invalid take-home plan', () => {
+    const backup = buildBackup();
+    backup.data.budgetPlans = [{ month: '2026-13', takeHome: -5 }];
+    const result = validateBackup(backup);
+    expect(result.ok).toBe(false);
   });
 
   it('upgrades a v5 backup without changing its transactions', () => {
@@ -131,7 +153,7 @@ describe('Backup schema versioning', () => {
     const result = validateBackup(backup);
     expect(result.ok).toBe(true);
     if (result.ok) {
-      expect(result.backup.schemaVersion).toBe(6);
+      expect(result.backup.schemaVersion).toBe(7);
       expect(result.backup.data.transactions).toEqual(backup.data.transactions);
     }
   });
@@ -183,7 +205,7 @@ describe('Backup schema versioning', () => {
 
       expect(result.ok).toBe(true);
       if (!result.ok) return;
-      expect(result.backup.schemaVersion).toBe(6);
+      expect(result.backup.schemaVersion).toBe(7);
       expect(result.backup.data.categories.map(c => c.active)).toEqual([true, false]);
       expect(result.backup.data.budgets).toEqual([
         { id: 'kept', categoryId: 'rent', limit: 200, month: '2026-11' },
@@ -243,7 +265,7 @@ describe('Backup schema versioning', () => {
     const result = validateBackup(v3Backup);
     expect(result.ok).toBe(true);
     if (result.ok) {
-      expect(result.backup.schemaVersion).toBe(6);
+      expect(result.backup.schemaVersion).toBe(7);
       expect(result.backup.data.transactions[0].paymentMethod).toBe('credit-card');
       expect(result.backup.data.transactions[0].merchant).toBe('Reliance Fresh');
       expect(result.backup.data.transactions[0].sourceSmsFingerprint).toBe('sha256-abc123');
@@ -391,7 +413,7 @@ describe('Backup schema versioning', () => {
     const result = validateBackup(v1Backup);
     expect(result.ok).toBe(true);
     if (result.ok) {
-      expect(result.backup.schemaVersion).toBe(6);
+      expect(result.backup.schemaVersion).toBe(7);
       expect(result.backup.data.transactions).toHaveLength(2);
       expect(result.backup.data.transactions[0].id).toBe('tx-001');
       expect(result.backup.data.transactions[1].id).toBe('tx-002');
@@ -444,7 +466,7 @@ describe('Backup schema versioning', () => {
     const result = validateBackup(v2Backup);
     expect(result.ok).toBe(true);
     if (result.ok) {
-      expect(result.backup.schemaVersion).toBe(6);
+      expect(result.backup.schemaVersion).toBe(7);
       expect(result.backup.data.transactions[0].paymentMethod).toBe('credit-card');
       expect(result.backup.data.sms.pendingSms).toEqual([]);
       expect(result.backup.data.sms.dismissedSmsFingerprints).toEqual([]);
@@ -460,9 +482,9 @@ describe('Backup schema versioning', () => {
     }
   });
 
-  it('rejects a backup with schemaVersion > current (v7)', () => {
+  it('rejects a backup with schemaVersion > current (v8)', () => {
     const futureBackup: unknown = {
-      schemaVersion: 7,
+      schemaVersion: 8,
       appVersion: '2.0.0',
       exportedAt: '2027-01-01T00:00:00.000Z',
       device: { platform: 'android' },
@@ -518,7 +540,7 @@ describe('Backup schema versioning', () => {
     const result = validateBackup(v1Backup);
     expect(result.ok).toBe(true);
     if (result.ok) {
-      expect(result.backup.schemaVersion).toBe(6);
+      expect(result.backup.schemaVersion).toBe(7);
       expect(result.backup.data.transactions[0].paymentMethod).toBeUndefined();
       expect(result.backup.data.sms.pendingSms).toEqual([]);
     }

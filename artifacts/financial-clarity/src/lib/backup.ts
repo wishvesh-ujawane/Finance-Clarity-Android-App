@@ -1,6 +1,7 @@
 import { Capacitor } from '@capacitor/core';
 import type {
   Budget,
+  BudgetPlan,
   Category,
   RecurringExpense,
   SavingsGoal,
@@ -15,13 +16,14 @@ import { currentMonth } from './domain/periods';
 import {
   isObject as isObj,
   isValidBudget,
+  isValidBudgetPlan,
   isValidCategory,
   isValidRecurring,
   isValidSavingsGoal,
   isValidTransaction,
 } from './storage/schemas';
 
-export const BACKUP_VERSION = 6;
+export const BACKUP_VERSION = 7;
 
 export interface BackupCounts {
   transactions: number;
@@ -60,6 +62,8 @@ export interface BackupFile {
     budgets: Budget[];
     recurringExpenses: RecurringExpense[];
     savingsGoal: SavingsGoal | null;
+    /** Take-home plans per month (v7+). */
+    budgetPlans: BudgetPlan[];
     sms: BackupSmsState;
   };
 }
@@ -70,6 +74,7 @@ const STORAGE = {
   budgets: STORAGE_KEYS.budgets,
   recurring: STORAGE_KEYS.recurring,
   savingsGoal: STORAGE_KEYS.savingsGoal,
+  budgetPlans: STORAGE_KEYS.budgetPlans,
   smsPending: STORAGE_KEYS.smsPending,
   smsDismissed: STORAGE_KEYS.smsDismissed,
   smsLinked: STORAGE_KEYS.smsLinked,
@@ -130,6 +135,11 @@ export const migrations: Record<number, (b: BackupFile) => BackupFile> = {
     }
     return { ...b, schemaVersion: 6 };
   },
+  // v6 -> v7: income entries in spending or savings categories are refunds or
+  // money moved back from savings, categories may carry a needs/wants group,
+  // and take-home plans are included. Older apps refuse v7 so they never
+  // count those refunds as income.
+  6: (b) => ({ ...b, schemaVersion: 7, data: { ...b.data, budgetPlans: [] } }),
 };
 
 // ---------------- Validators ----------------
@@ -189,7 +199,7 @@ export const BACKUP_READ_FAILED_MESSAGE =
 export function buildBackup(): BackupFile {
   const read = readFinanceData({ quarantine: false });
   if (!read.ok) throw new Error(BACKUP_READ_FAILED_MESSAGE);
-  const { transactions, categories, budgets, recurringExpenses, savingsGoal } = read.data;
+  const { transactions, categories, budgets, recurringExpenses, savingsGoal, budgetPlans } = read.data;
   const sms = readSmsState();
 
   return {
@@ -207,7 +217,7 @@ export function buildBackup(): BackupFile {
       dismissedSmsFingerprints: sms.dismissedSmsFingerprints.length,
       linkedSms: Object.keys(sms.linkedSms).length,
     },
-    data: { transactions, categories, budgets, recurringExpenses, savingsGoal, sms },
+    data: { transactions, categories, budgets, recurringExpenses, savingsGoal, budgetPlans, sms },
   };
 }
 
@@ -263,6 +273,7 @@ export function validateBackup(value: unknown): ValidationResult {
   if (!Array.isArray(data.categories)) errors.push('categories must be an array');
   if (!Array.isArray(data.budgets)) errors.push('budgets must be an array');
   if (!Array.isArray(data.recurringExpenses)) errors.push('recurringExpenses must be an array');
+  if (!Array.isArray(data.budgetPlans)) errors.push('budgetPlans must be an array');
   if (!isValidSmsState(data.sms)) errors.push('sms block is invalid or missing');
   if (errors.length > 0) return { ok: false, reason: 'invalid-shape', errors };
 
@@ -271,6 +282,7 @@ export function validateBackup(value: unknown): ValidationResult {
   const catOk = (data.categories as unknown[]).every(isValidCategory);
   const budgetOk = (data.budgets as unknown[]).every(isValidBudget);
   const recurOk = (data.recurringExpenses as unknown[]).every(isValidRecurring);
+  const plansOk = (data.budgetPlans as unknown[]).every(isValidBudgetPlan);
   const savingsOk =
     data.savingsGoal === null ||
     data.savingsGoal === undefined ||
@@ -280,6 +292,7 @@ export function validateBackup(value: unknown): ValidationResult {
   if (!catOk) errors.push('One or more categories are invalid');
   if (!budgetOk) errors.push('One or more budgets are invalid');
   if (!recurOk) errors.push('One or more recurring expenses are invalid');
+  if (!plansOk) errors.push('One or more take-home plans are invalid');
   if (!savingsOk) errors.push('Savings goal is invalid');
 
   if (errors.length > 0) return { ok: false, reason: 'invalid-data', errors };
@@ -302,6 +315,7 @@ export function applyBackup(backup: BackupFile): ApplyResult {
     [STORAGE.categories, backup.data.categories],
     [STORAGE.budgets, backup.data.budgets],
     [STORAGE.recurring, backup.data.recurringExpenses],
+    [STORAGE.budgetPlans, backup.data.budgetPlans],
   ];
   // Legacy SMS keys are only written when the backup carries data for them.
   if (backup.data.sms.pendingSms.length > 0) {

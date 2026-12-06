@@ -4,7 +4,7 @@ import { AlertTriangle, ArrowRight, CalendarClock, Sparkles, Target, TrendingUp,
 import { CategoryIcon } from '@/components/CategoryIcon';
 import { cn } from '@/lib/utils';
 import { addMonths, formatAmount, formatMonthYear, localDateStr, monthsBetween } from '@/lib/finance-utils';
-import { getMonthTotal, shiftMonth } from '@/lib/analysis-utils';
+import { getMonthIncome, shiftMonth } from '@/lib/analysis-utils';
 import { futureOutflow, monthsOfHistoryBefore, spendableBalance } from '@/lib/domain/analysis';
 import { isCategoryActive } from '@/lib/category-rules';
 import { formatAmountFull } from '@/lib/format';
@@ -20,7 +20,7 @@ interface Props {
 
 export default function PlanningPane({ shared }: Props) {
   const {
-    finance: { transactions, categories, budgets, selectedMonth, recurringExpenses, savingsGoal, addBudget },
+    finance: { transactions, categories, budgets, selectedMonth, recurringExpenses, savingsGoal, addBudget, categoryKinds: kinds },
     today,
     todayStr,
     currentMonthKey,
@@ -39,11 +39,16 @@ export default function PlanningPane({ shared }: Props) {
   const [suggestionError, setSuggestionError] = useState('');
   const [confirmSuggestions, setConfirmSuggestions] = useState(false);
 
-  const isBudgetExceeded = budgetBreakdown.dayToDay.limit > 0 && budgetBreakdown.dayToDay.spent > budgetBreakdown.dayToDay.limit;
+  // Spending budgets are the needs and wants budgets together.
+  const spendingBudget = {
+    limit: budgetBreakdown.needs.limit + budgetBreakdown.wants.limit,
+    spent: budgetBreakdown.needs.spent + budgetBreakdown.wants.spent,
+  };
+  const isBudgetExceeded = spendingBudget.limit > 0 && spendingBudget.spent > spendingBudget.limit;
 
   // Spendable money through today (PRD §6 classification): income minus
   // consumption minus savings set aside. Card bill payments are not counted.
-  const inHandBalance = useMemo(() => spendableBalance(transactions, todayStr), [transactions, todayStr]);
+  const inHandBalance = useMemo(() => spendableBalance(transactions, todayStr, kinds), [transactions, todayStr, kinds]);
 
   const currentMonthDays = new Date(today.getFullYear(), today.getMonth() + 1, 0).getDate();
   const currentMonthDaysLeft = Math.max(1, currentMonthDays - today.getDate() + 1);
@@ -81,8 +86,8 @@ export default function PlanningPane({ shared }: Props) {
 
   const knownFutureExpenses = useMemo(() => {
     if (selectedMonth !== currentMonthKey) return 0;
-    return futureOutflow(transactions, currentMonthKey, todayStr);
-  }, [transactions, selectedMonth, currentMonthKey, todayStr]);
+    return futureOutflow(transactions, currentMonthKey, todayStr, kinds);
+  }, [transactions, selectedMonth, currentMonthKey, todayStr, kinds]);
 
   // A forecast needs at least one earlier month of entries (PRD FR-08).
   const hasProjectionHistory = useMemo(
@@ -93,7 +98,7 @@ export default function PlanningPane({ shared }: Props) {
   const projectedBalance = useMemo(() => {
     if (selectedMonth !== currentMonthKey || !hasProjectionHistory) return null;
     const last3 = [1, 2, 3].map(o => shiftMonth(currentMonthKey, -o));
-    const incomes = last3.map(m => getMonthTotal(transactions, m, 'income')).filter(v => v > 0);
+    const incomes = last3.map(m => getMonthIncome(transactions, m, kinds)).filter(v => v > 0);
     const expectedIncome = incomes.length > 0
       ? incomes.reduce((s, v) => s + v, 0) / incomes.length
       : monthlyIncome;
@@ -102,7 +107,7 @@ export default function PlanningPane({ shared }: Props) {
     const projectedRemainingSpend = burnPerDay * daysLeftInMonth;
     const value = inHandBalance + expectedRemainingIncome - projectedRemainingSpend - knownFutureExpenses;
     return { value, expectedIncome, projectedRemainingSpend, knownFutureExpenses };
-  }, [selectedMonth, currentMonthKey, hasProjectionHistory, transactions, monthlyIncome, monthlyIncomeToDate, monthlyExpensesToDate, elapsedDays, daysLeftInMonth, inHandBalance, knownFutureExpenses]);
+  }, [selectedMonth, currentMonthKey, hasProjectionHistory, transactions, monthlyIncome, monthlyIncomeToDate, monthlyExpensesToDate, elapsedDays, daysLeftInMonth, inHandBalance, knownFutureExpenses, kinds]);
 
   const nextMonth = useMemo(() => addMonths(selectedMonth, 1), [selectedMonth]);
   const budgetSuggestions = useMemo(() => {
@@ -199,14 +204,18 @@ export default function PlanningPane({ shared }: Props) {
               <h2 className="text-sm font-bold text-foreground" style={{ fontFamily: 'var(--font-display)' }}>{formatMonthYear(selectedMonth)} summary</h2>
             </div>
           </div>
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+          <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
             <div className="rounded-xl bg-muted/50 px-3 py-2">
               <p className="text-[11px] text-muted-foreground">Income</p>
               <p className="text-sm font-bold text-foreground amount">{formatAmount(currentSummary.totalIncome)}</p>
             </div>
             <div className="rounded-xl bg-muted/50 px-3 py-2">
-              <p className="text-[11px] text-muted-foreground">Expenses</p>
+              <p className="text-[11px] text-muted-foreground">Spending</p>
               <p className="text-sm font-bold text-foreground amount">{formatAmount(currentSummary.totalExpenses)}</p>
+            </div>
+            <div className="rounded-xl bg-muted/50 px-3 py-2">
+              <p className="text-[11px] text-muted-foreground">Commitments</p>
+              <p className="text-sm font-bold text-info amount">{formatAmount(currentSummary.totalCommitments)}</p>
             </div>
             <div className="rounded-xl bg-muted/50 px-3 py-2">
               <p className="text-[11px] text-muted-foreground">To savings</p>
@@ -217,13 +226,13 @@ export default function PlanningPane({ shared }: Props) {
               <p className={cn('text-sm font-bold amount', currentSummary.netFlow >= 0 ? 'text-income' : 'text-spending')}>{formatAmount(currentSummary.netFlow)}</p>
             </div>
           </div>
-          {budgetBreakdown.dayToDay.limit > 0 && (
+          {spendingBudget.limit > 0 && (
             <p className="text-xs text-muted-foreground mt-3">
-              Day-to-day budgets:{' '}
+              Spending budgets:{' '}
               <span className={cn('font-semibold amount', isBudgetExceeded ? 'text-danger' : 'text-success')}>
                 {isBudgetExceeded
-                  ? `Over by ${formatAmount(budgetBreakdown.dayToDay.spent - budgetBreakdown.dayToDay.limit)}`
-                  : `Under by ${formatAmount(budgetBreakdown.dayToDay.limit - budgetBreakdown.dayToDay.spent)}`}
+                  ? `Over by ${formatAmount(spendingBudget.spent - spendingBudget.limit)}`
+                  : `Under by ${formatAmount(spendingBudget.limit - spendingBudget.spent)}`}
               </span>
             </p>
           )}

@@ -3,52 +3,72 @@
  * Analysis tabs agree with the Dashboard, Budgets, and Transactions screens.
  */
 import {
+  consumptionAmount,
   consumptionByCategory,
   consumptionByCategoryBetween,
   isConsumptionExpense,
   isIncome,
-  isSavingsContribution,
+  isRefund,
+  savingsAmount,
+  RESERVED_KINDS,
+  type CategoryKinds,
   type MetricTransaction,
 } from './finance-metrics';
 import { isInMonth, monthOf } from './periods';
 
 /**
  * Spendable balance through `today`: income minus consumption minus savings
- * contributions. Savings set aside are not spendable; card bill payments are
- * transfers and are not counted (their purchases already were).
+ * contributions (net of money moved back). Savings set aside are not
+ * spendable; card bill payments are transfers and are not counted (their
+ * purchases already were). Refunds add back.
  */
-export function spendableBalance(transactions: readonly MetricTransaction[], today: string): number {
+export function spendableBalance(
+  transactions: readonly MetricTransaction[],
+  today: string,
+  kinds: CategoryKinds = RESERVED_KINDS,
+): number {
   let balance = 0;
   for (const tx of transactions) {
     if (tx.date > today) continue;
     if (tx.savingsCorrection === 'transfer') balance += tx.amount;
-    else if (isIncome(tx)) balance += tx.amount;
-    else if (isConsumptionExpense(tx) || isSavingsContribution(tx)) balance -= tx.amount;
+    else if (isIncome(tx, kinds)) balance += tx.amount;
+    else balance -= consumptionAmount(tx, kinds) + savingsAmount(tx, kinds);
   }
   return balance;
 }
 
 /** Consumption and savings contributions dated after `today` within `month` (for example scheduled bills). */
-export function futureOutflow(transactions: readonly MetricTransaction[], month: string, today: string): number {
+export function futureOutflow(
+  transactions: readonly MetricTransaction[],
+  month: string,
+  today: string,
+  kinds: CategoryKinds = RESERVED_KINDS,
+): number {
   let total = 0;
   for (const tx of transactions) {
     if (!isInMonth(tx.date, month) || tx.date <= today) continue;
-    if (isConsumptionExpense(tx) || isSavingsContribution(tx)) total += tx.amount;
+    total += consumptionAmount(tx, kinds) + savingsAmount(tx, kinds);
   }
   return total;
 }
 
-/** Consumption entries in `month` grouped by day of month. */
+/**
+ * Consumption entries (and refunds) in `month` grouped by day of month.
+ * Pass `exclude` to leave out categories, for example commitments.
+ */
 export function consumptionByDay<T extends MetricTransaction>(
   transactions: readonly T[],
   month: string,
+  kinds: CategoryKinds = RESERVED_KINDS,
+  exclude?: ReadonlySet<string>,
 ): Record<number, { total: number; txns: T[] }> {
   const days: Record<number, { total: number; txns: T[] }> = {};
   for (const tx of transactions) {
-    if (!isInMonth(tx.date, month) || !isConsumptionExpense(tx)) continue;
+    if (!isInMonth(tx.date, month) || exclude?.has(tx.categoryId)) continue;
+    if (!isConsumptionExpense(tx, kinds) && !isRefund(tx, kinds)) continue;
     const day = Number(tx.date.slice(8, 10));
     days[day] ??= { total: 0, txns: [] };
-    days[day].total += tx.amount;
+    days[day].total += consumptionAmount(tx, kinds);
     days[day].txns.push(tx);
   }
   return days;
@@ -73,17 +93,21 @@ export interface CategorySpendChange {
 /**
  * Consumption per category in `current` compared with `previous`, sorted by
  * change (largest increase first). Categories with no change are left out.
+ * Pass `exclude` to leave out categories, for example commitments.
  */
 export function categorySpendChanges(
   transactions: readonly MetricTransaction[],
   current: DateRange,
   previous: DateRange,
+  kinds: CategoryKinds = RESERVED_KINDS,
+  exclude?: ReadonlySet<string>,
 ): CategorySpendChange[] {
-  const now = consumptionByCategoryBetween(transactions, current.start, current.end);
-  const before = consumptionByCategoryBetween(transactions, previous.start, previous.end);
+  const now = consumptionByCategoryBetween(transactions, current.start, current.end, { kinds });
+  const before = consumptionByCategoryBetween(transactions, previous.start, previous.end, { kinds });
   const ids = new Set([...Object.keys(now), ...Object.keys(before)]);
   const rows: CategorySpendChange[] = [];
   for (const categoryId of ids) {
+    if (exclude?.has(categoryId)) continue;
     const cur = now[categoryId] ?? 0;
     const prev = before[categoryId] ?? 0;
     const change = cur - prev;
@@ -107,11 +131,16 @@ export function topCategoryTrend(
   transactions: readonly MetricTransaction[],
   months: readonly string[],
   limit = 5,
+  kinds: CategoryKinds = RESERVED_KINDS,
+  exclude?: ReadonlySet<string>,
 ): CategoryTrend {
-  const perMonth = months.map(month => ({ month, byCategory: consumptionByCategory(transactions, month) }));
+  const perMonth = months.map(month => ({ month, byCategory: consumptionByCategory(transactions, month, { kinds }) }));
   const totals: Record<string, number> = {};
   for (const { byCategory } of perMonth) {
-    for (const [id, amount] of Object.entries(byCategory)) totals[id] = (totals[id] ?? 0) + amount;
+    for (const [id, amount] of Object.entries(byCategory)) {
+      if (exclude?.has(id)) continue;
+      totals[id] = (totals[id] ?? 0) + amount;
+    }
   }
   const categoryIds = Object.entries(totals)
     .sort((a, b) => b[1] - a[1])

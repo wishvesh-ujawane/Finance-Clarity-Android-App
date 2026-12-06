@@ -80,8 +80,8 @@ export default function BackupRestore() {
       const items = preview.plan.items.flatMap(item => {
         const categoryId = item.categoryId ?? (item.newCategoryKey ? createdIds.get(item.newCategoryKey) : undefined);
         if (!categoryId) return [];
-        const { date, type, amount, note } = item.row;
-        return [{ date, type, amount, note, categoryId }];
+        const { date, type, amount, note, paymentMethod } = item.row;
+        return [paymentMethod ? { date, type, amount, note, categoryId, paymentMethod } : { date, type, amount, note, categoryId }];
       });
 
       // Categories and transactions are saved together, or not at all.

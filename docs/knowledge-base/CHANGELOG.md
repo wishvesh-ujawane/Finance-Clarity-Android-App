@@ -6,6 +6,8 @@ Format: `YYYY-MM-DD — <category>/<slug>.md — <one-line summary>`
 
 ---
 
+2026-12-06 — decisions/0012-money-groups-take-home-card-matching.md; features/money-groups-and-plans.md; features/budgets.md; PRD FR-02–FR-05, FR-09, FR-11, §6, §15 D12; DESIGN §3.3, §5.22–§5.24, §13.3–§13.9, §13.14; API §5.2, §6.2, §6.3, §6.5; DATABASE §3, §4.1, §4.2, §6.2, §7.3, §10.2, §12.1; ARCHITECTURE §6; testing.md (BUD-003, MF-001–MF-005); PROGRESS.md — Owner decision D12: needs/wants/commitment/savings category kinds and user savings categories; spending = needs + wants; refunds and money from savings are not income; take-home budget plans with preset chips (never carry-forward or savings); card bill matching with checkboxes; global card sheet, Today card, bulk move, redo monthly review; CSV payment method; backup v7; reconciliation amounts rounded to paise.
+
 2026-11-14 — AGENTS.md §13.1, §14; DESIGN §13.16; BUILD_AND_DEPLOY §3; PROGRESS.md; features/changelog.md; testing.md — Owner standing instruction: every user-visible app change adds a What's New line in the same change, without separate approval. Added the missing PR #29 entry (card dues, budget summary, Trends) as a second 2026-11-14 card, and fixed duplicate React keys for same-date entries.
 
 2026-11-14 — decisions/0011-google-profile-photo-host.md; decisions/README.md; features/profile.md; API.md §1.1, §11.1; ARCHITECTURE §3; DATABASE §9.1; DESIGN §5.21; PROGRESS.md; testing.md — Owner approved Google's profile-photo host as a destination; the avatar now loads only https `*.googleusercontent.com` photos. What's New entry added for the Profile page.

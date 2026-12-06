@@ -169,12 +169,18 @@ Rules:
 | Concept (PRD) | User-facing label |
 |---|---|
 | Lifetime balance | Lifetime balance |
-| Consumption spending | Expenses (or Spending in analysis copy) |
+| Spending (needs + wants, D12) | Spending ("Spent" in charts) |
+| Consumption spending (spending + commitments) | Total outflow, together with savings |
+| Needs / Wants | Needs / Wants |
 | Savings contributions | Savings |
+| Refund (D12) | Refund (shown as "refund" next to the amount) |
+| Money moved back from savings (D12) | From savings |
 | Monthly net | {Month} balance |
 | Carry-forward | Carry-forward |
 | Commitments | Commitments |
+| Take-home pay (D12) | Take-home |
 | Outstanding card amount | On your card |
+| Card purchase added from a bill (D12) | Untracked card spending |
 
 - **Dates:** `5 Nov 2026` in lists and forms; group headers use `Today`, `Yesterday`, then `Wed, 4 Nov`. **Months:** `November 2026` in pickers; `Nov 2026` where space is tight.
 - **Buttons** name the outcome: "Add Expense", "Save Changes", "Copy to December", "Restore backup" — never "OK" or "Submit".
@@ -444,6 +450,24 @@ Inline inside the card or list it replaces. No illustration.
 - Shows the Google photo, loaded only over `https` from Google's photo host (API.md §1.1, ADR-0011). If the photo fails to load or its URL is not allowed, it shows the first letter of the name (or email) on an accent tint. When no Google account is connected, it shows a generic person icon on `muted`.
 - Decorative only (`aria-hidden`). The surrounding button or link carries the accessible name. No new tokens.
 
+### 5.22 Budget plan panel
+
+- **Added 2026-12-06** (`components/BudgetPlanPanel.tsx`, D12). Rationale: Budgets and the month-end Plan ahead step both plan a month from take-home pay; one component keeps the numbers and wording identical.
+- A card with: title "Plan {Month} from your take-home"; an allocation strip (hero colors) showing "Not yet budgeted · ₹X of ₹Y take-home" or "Budgeted ₹X more than your take-home", a stacked bar by group (commitments `accent`, savings `savings`, needs `warning-fill`, wants `spending`), and a text legend with each group's amount (meaning never by color alone); the take-home input with **Save**; preset chips as a two-column radio grid (label plus "Save N% · needs N%"), from most saving to most spending; a preview of commitments, savings, needs, and wants with a one-line explanation; a shortfall alert when commitments exceed take-home; a hint when a group has no categories; and a full-width **Set budgets with {preset}** button that opens a confirmation listing new and replaced limits (§5.15, §7.5).
+- No new tokens.
+
+### 5.23 Today card
+
+- **Added 2026-12-06** (`components/TodayCard.tsx`, D12). Rationale: one start-of-day place for yesterday's entries, today's recurring entries, the card amount, and the same four entry actions (Spend, Money in, Save, Card bill) used by the FAB.
+- Shown at the top of the Dashboard for the current month. Rows use text plus an icon; buttons are at least 48 px wide targets with 36 px height inside the list and 48 px in the action grid. **Done for today** folds it to a one-line "Checked in for today" row with **Open**; the date (only) is kept on the device.
+- No new tokens.
+
+### 5.24 Card bill match list and bulk move
+
+- **Added 2026-12-06** (D12). In the card sheet, when a bill is larger than the logged card amount, a `warning-tint` box explains the gap and lists recent entries as 48 px checkbox rows (note or category, date, category, amount), then "Ticked ₹X · still unmatched ₹Y" and, for any rest, a category select for "untracked card spending". The **Record payment** button saves everything at once.
+- Transactions has a **Select** toggle; rows become checkbox rows (`role="checkbox"`), rows that can't move are dimmed, and a bar above the bottom navigation shows "N selected" and **Change category**, which opens a sheet grouped by Needs / Wants / Commitments / Savings (money out) or Income / Refund to / From savings (money in).
+- No new tokens.
+
 ---
 
 ## 6. Navigation
@@ -693,12 +717,13 @@ Each screen follows the shell, header, and spacing rules above. Listed in top-to
 
 1. Banners (month-end review, Drive connection): max one visible at a time, dismissible.
 2. Header: "Overview" eyebrow, "Dashboard" title, period selector.
-3. Balance hero (§5.5).
-4. Budget alert chip strip (only when an alert exists).
-5. "Where did your money go?": day-to-day / commitments / savings rows with progress bars and total outflow. Rows link to detail.
-6. Recent transactions for the month, grouped by date, with "View all N transactions".
+3. Today card (§5.23), current month only.
+4. Balance hero (§5.5). Stats: Income, **Spending** (needs + wants), Carry-forward, {Month} balance.
+5. Budget alert chip strip (only when an alert exists).
+6. "Where did your money go?": needs / wants / commitments / savings rows with progress bars and total outflow, then "Card bills paid (already counted when you spent)" when any. Rows link to detail.
+7. Recent transactions for the month, grouped by date, with "View all N transactions". Refunds and money from savings show a "refund" or "from savings" suffix.
 
-FAB: menu mode (Expense, Income, Save).
+FAB: menu mode (Expense, Income, Pay card bill, Budget, Save).
 
 ### 13.4 Transactions
 
@@ -708,17 +733,17 @@ FAB: menu mode (Expense, Income, Save).
 4. Result summary line ("42 transactions · −₹38,450") that describes exactly the records shown.
 5. Date-grouped list (§5.7).
 
-FAB: menu mode (Expense, Income, Save). Export labels state the exact range exported (PRD FR-02).
+FAB: menu mode (Expense, Income, Pay card bill, Budget, Save). Export labels state the exact range exported (PRD FR-02). The **Select** toggle and bulk move follow §5.24. The Spending summary is needs + wants.
 
 ### 13.5 Transaction sheet (entry)
 
-Title → type toggle → amount + calculator → category grid → date → note → **Paid with credit card** checkbox (Expense only; label plus one-line explanation; whole row is the 48 px tap target) → typed submit. Editing a card bill payment shows a short note instead of the checkbox. Editing adds the delete icon in the header. All rules from §5.14 and §7 apply.
+Title → type toggle (Expense / Income / Save, plus **Card bill** for new entries, which opens the card sheet) → for Income, kind chips **Income / Refund / payback / From savings** with a one-line hint → amount + calculator → category grid (filtered by kind) → date → note → **Paid with credit card** checkbox (Expense only; label plus one-line explanation; whole row is the 48 px tap target) → typed submit ("Add Refund", "Move from Savings" for the new kinds). Editing a card bill payment shows a short note instead of the checkbox. Editing adds the delete icon in the header. All rules from §5.14 and §7 apply.
 
 ### 13.6 Budgets
 
 1. Header with period selector.
-2. **Budget summary card** (`BudgetSummaryCard`, approved 2026-11-14, D11): "Budgets for {Month}", then one progress row (§5.9) each for Day-to-day, Commitments, and Savings ("₹X spent/paid/saved of ₹Y", then "₹Z left", "₹Z over", "₹Z to go", "Fully paid", or "Target met"), a "+ ₹N … in categories without a budget" line where it applies, and "All spending this month" at the bottom (equals Dashboard Expenses). Rationale: the old "Month Budget" and "Spent on budgeted" tiles and the Analysis "Spendable Budget" tile measured different things; one component from one domain summary keeps both screens identical. Bars use `accent`, or `destructive` when day-to-day is over; status is always in text.
-3. Allocation strip: "Not yet budgeted · ₹X of ₹Y" (or "Budgeted ₹X more than you have"), "N% budgeted", and a caption explaining that available money is carry-forward plus the month's income and that limits include savings.
+2. **Budget summary card** (`BudgetSummaryCard`, D11, groups changed by D12): "Budgets for {Month}", then one progress row (§5.9) each for Needs, Wants, Commitments, and Savings ("₹X spent/paid/saved of ₹Y", then "₹Z left", "₹Z over", "₹Z to go", "Fully paid", or "Target met"), a "+ ₹N … in categories without a budget" line where it applies (or "− ₹N refunded …"), and "Spending this month (needs + wants)" at the bottom (equals Dashboard Spending). Bars use `accent`, or `destructive` when needs or wants are over; status is always in text.
+3. **Budget plan panel** (§5.22, D12): take-home, allocation by group, preset chips, and apply. It replaces the old carry-forward allocation strip, which let budgets use money already saved.
 4. **Spending budgets** section: rows with category tile, name, spent/limit, progress bar, remaining or over amount.
 5. **Savings budgets** section, visually separated with its own section label (PRD FR-05).
 6. "Copy to {next month}" secondary action, which opens a confirmation listing overwrites.
@@ -731,7 +756,7 @@ Tapping a row opens that category's transactions. Editing a limit uses the budge
 2. Segmented tabs: Overview / Planning / Trends (swipeable panes).
 3. Each pane is a stack of standard cards. Each card has a title, a headline fact sentence, then the chart or table.
 
-- **Overview:** budget summary (the same `BudgetSummaryCard` as Budgets, embedded in the "How am I doing this month?" card, followed by drill-down tiles for all day-to-day, commitment, and savings entries), category breakdown, budget vs actual, week comparison, rule-based alerts.
+- **Overview:** budget summary (the same `BudgetSummaryCard` as Budgets, embedded in the "How am I doing this month?" card, followed by drill-down tiles for spending, commitment, and savings entries), category breakdown (spending categories only), budget vs actual, week comparison, rule-based alerts. Spending figures exclude commitments (D12).
 - **Planning:** upcoming recurring items, safe-to-spend estimate, projected month-end balance, savings pace, next-month suggestions (apply requires overwrite confirmation).
 - **Trends:** daily activity, income/spending history, "What changed vs last month" (up to three increases and three decreases with ₹ and % change, "new" when there was nothing before; "Not enough history" when the previous period has no spending), and "Top 5 categories" (category-colored lines over the last six months plus a list with this month and the monthly average; the line appears once two months have entries). Savings rate, weekday pattern, and budget pace were removed on 2026-11-14 (D11).
 
@@ -739,17 +764,17 @@ Share exports the Overview pane as an image. Failures surface as a visible error
 
 ### 13.8 Settings
 
-Grouped list cards with section labels: **Manage** (Categories, Recurring expenses, Savings), **Privacy & Data** (Backup & Restore), **Support** (Send feedback, What's New). The app version and a single-line footer go at the bottom. Each row shows live status (§5.8).
+Grouped list cards with section labels: **Manage** (Categories, Recurring expenses, Savings, **Monthly review** — a sheet listing recent months with their review state, which opens the review again, D12), **Privacy & Data** (Backup & Restore), **Support** (Send feedback, What's New). The app version and a single-line footer go at the bottom. Each row shows live status (§5.8).
 
 The page header's right control is a round **profile button** (§5.21, 44 px target) that opens Profile (§13.17). Its accessible name says whether Google is connected ("Profile and security, signed in as {name}" or "…, not signed in"). Security moved from the Privacy & Data card into Profile (owner request, 2026-11-14).
 
 ### 13.9 Categories
 
-- Segmented control by classification (Expense / Income / Savings, as supported).
+- Groups by kind (D12): **Needs, Wants, Commitments, Savings & investments, Income**.
 - **Active** list, then a collapsible **Inactive** section with badge and muted rows.
 - Row: icon tile, name, usage count caption, overflow actions (Edit, Mark inactive/active, Delete when eligible).
-- System categories show a lock icon and "System category" caption. They cannot be deleted.
-- Create/edit uses a bottom sheet with name, type, icon grid, and color swatch grid.
+- System categories show a lock icon and "System category" caption. They cannot be deleted, and built-in categories only offer the kinds their features allow.
+- Create/edit uses a bottom sheet with name, a kind picker (Needs / Wants / Commitment / Savings / Income radio buttons with a one-line explanation of each), icon grid, and color swatch grid.
 
 ### 13.10 Recurring expenses
 
@@ -780,6 +805,8 @@ Reached from Profile (§13.17); the back button returns to Profile.
 Existing flow (Look back → Card bill → Reconcile → Plan ahead) in a full-height sheet with a step indicator. The **Card bill** step (approved 2026-11-12, D8) appears only when the card had an unpaid amount or a bill payment that month: it shows the unpaid amount, an amount field with a "Paid in full" shortcut, an inline error for more than the unpaid amount, and a status line after saving. When bill payments were recorded after the month ended (for example from the Dashboard card sheet, D11), it lists them, explains they are not part of this month's bank balance, and limits the entry so they are not recorded twice. Reconcile shows a caption when its expected balance includes unpaid card purchases. Any further redesign is still pending (PRD FR-09); apply the tokens, type, and accessibility rules only.
 
 Reconcile also asks for the combined actual savings and emergency-fund balance at month end, explains the tracked balance and the difference, and excludes separate savings from the expected bank figure. If savings are lower, the user selects spent or lost, or transferred back to bank. Saving records only the difference; a separate bank-gap adjustment requires its own explicit button. The user can save without a bank adjustment. Failed writes leave the inputs in place. A savings correction can be removed from Transactions after a confirmation that explains its effects.
+
+**Plan ahead (D12)** starts with the budget plan panel (§5.22) for the next month: take-home (suggested), presets, and apply. **Finish** is enabled after a preset is applied; **Set each category myself** (or **Review each category**) opens the existing one-category-at-a-time steps, prefilled from any applied plan. The look-back strip shows Income, Spent (needs + wants), Commitments, and Saved. Settings → Monthly review opens the same flow for any recent month.
 
 ### 13.15 Not found
 

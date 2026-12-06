@@ -1,18 +1,21 @@
 /**
- * Budget rules (PRD FR-05). The monthly summary groups budgets by type.
- * Copying sets limits in the target month (PRD §6 "Budget copying"); it never
- * moves money and never touches spending.
+ * Budget rules (PRD FR-05). The monthly summary groups budgets by money
+ * group: needs, wants, commitments, and savings. Copying sets limits in the
+ * target month (PRD §6 "Budget copying"); it never moves money and never
+ * touches spending.
  */
 import type { Budget, Category } from '@/lib/types';
 import {
+  categoryKinds,
   categorySpent,
-  isConsumptionExpense,
-  isSavingsContribution,
+  consumptionAmount,
+  savingsAmount,
   type MetricTransaction,
 } from './finance-metrics';
+import { moneyGroupOf, spendingGroupOf, type MoneyGroup } from './money-groups';
 import { isInMonth } from './periods';
 
-export type BudgetBucketKey = 'dayToDay' | 'commitments' | 'savings';
+export type BudgetBucketKey = MoneyGroup;
 
 export interface BudgetBucket {
   /** Sum of the limits set in this bucket for the month. */
@@ -27,26 +30,27 @@ export interface BudgetBucket {
 
 export type BudgetSummary = Record<BudgetBucketKey, BudgetBucket>;
 
-function bucketFor(category: Pick<Category, 'type'> | undefined): BudgetBucketKey {
-  if (category?.type === 'commitment') return 'commitments';
-  if (category?.type === 'savings') return 'savings';
-  return 'dayToDay';
+type BudgetCategory = Pick<Category, 'id' | 'type' | 'group'>;
+
+function bucketFor(category: BudgetCategory | undefined): BudgetBucketKey {
+  return moneyGroupOf(category) ?? 'needs';
 }
 
 /**
- * One month's budgets split into day-to-day, commitments, and savings. The
+ * One month's budgets split into needs, wants, commitments, and savings. The
  * Budgets screen and Analysis both read this, so they always show the same
- * numbers. For each bucket, `spent + unbudgeted` equals that bucket's total
- * for the month (day-to-day, commitments, or savings contributions).
+ * numbers. For each bucket, `spent + unbudgeted` equals that group's total
+ * for the month (`groupTotals`).
  */
 export function budgetSummary(
   transactions: readonly MetricTransaction[],
-  categories: ReadonlyArray<Pick<Category, 'id' | 'type'>>,
+  categories: readonly BudgetCategory[],
   budgets: readonly Budget[],
   month: string,
 ): BudgetSummary {
   const empty = (): BudgetBucket => ({ limit: 0, spent: 0, unbudgeted: 0, count: 0 });
-  const summary: BudgetSummary = { dayToDay: empty(), commitments: empty(), savings: empty() };
+  const summary: BudgetSummary = { needs: empty(), wants: empty(), commitments: empty(), savings: empty() };
+  const kinds = categoryKinds(categories);
   const categoryById = new Map(categories.map(c => [c.id, c] as const));
   const budgeted = new Set<string>();
 
@@ -57,16 +61,20 @@ export function budgetSummary(
     bucket.count += 1;
     if (budgeted.has(b.categoryId)) continue;
     budgeted.add(b.categoryId);
-    bucket.spent += categorySpent(transactions, b.categoryId, month);
+    bucket.spent += categorySpent(transactions, b.categoryId, month, { kinds });
   }
 
   for (const tx of transactions) {
     if (!isInMonth(tx.date, month) || budgeted.has(tx.categoryId)) continue;
-    if (isSavingsContribution(tx)) summary.savings.unbudgeted += tx.amount;
-    else if (isConsumptionExpense(tx)) {
-      const key = bucketFor(categoryById.get(tx.categoryId));
-      summary[key === 'savings' ? 'dayToDay' : key].unbudgeted += tx.amount;
+    const saved = savingsAmount(tx, kinds);
+    if (saved !== 0) {
+      summary.savings.unbudgeted += saved;
+      continue;
     }
+    const spent = consumptionAmount(tx, kinds);
+    if (spent === 0) continue;
+    const key = kinds.commitments.has(tx.categoryId) ? 'commitments' : spendingGroupOf(categoryById.get(tx.categoryId));
+    summary[key].unbudgeted += spent;
   }
   return summary;
 }

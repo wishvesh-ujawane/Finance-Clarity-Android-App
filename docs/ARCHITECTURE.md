@@ -159,7 +159,7 @@ Keep the existing contexts and give each a clear owner role:
 
 Rules:
 
-- **Derived values come from domain selectors**, memoized in the context, for example "summary for period P". A metric from PRD §6 is computed in exactly one function in `lib/domain/finance-metrics.ts`, using the period helpers in `lib/domain/periods.ts`. Pages must not re-sum transactions themselves.
+- **Derived values come from domain selectors**, memoized in the context, for example "summary for period P". A metric from PRD §6 is computed in exactly one function in `lib/domain/finance-metrics.ts`, using the period helpers in `lib/domain/periods.ts`. Needs/wants/commitments/savings grouping lives in `lib/domain/money-groups.ts` and take-home plans and presets in `lib/domain/budget-plan.ts` (D12). Category-dependent classification (user savings categories, refunds, money moved back from savings) is passed as `CategoryKinds`, which `FinanceContext` builds once from the categories and exposes as `categoryKinds`. Pages must not re-sum transactions themselves.
 - Each action returns a success or failure result to its caller. A sheet or form decides how to show that result (DESIGN §7.3).
 - **MVP-cleanup:** `FinanceContext` is about 1,400 lines. Move its calculations and rules into `lib/domain/` and its persistence into `lib/storage/`. Keep its public hook API unchanged so pages are unaffected.
 

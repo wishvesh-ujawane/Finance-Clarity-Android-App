@@ -2,7 +2,7 @@ import { Capacitor } from '@capacitor/core';
 import { Directory, Encoding, Filesystem } from '@capacitor/filesystem';
 import { Share } from '@capacitor/share';
 import { isValidDateStr } from '@/lib/finance-utils';
-import { Category, Transaction } from '@/lib/types';
+import { Category, PaymentMethod, Transaction } from '@/lib/types';
 
 export interface ImportedTransactionRow {
   date: string;
@@ -10,6 +10,8 @@ export interface ImportedTransactionRow {
   amount: number;
   note: string;
   type: 'income' | 'expense';
+  /** Cash, bank, card purchase, or card bill payment, when the file says so. */
+  paymentMethod?: PaymentMethod;
 }
 
 export interface InvalidCsvRow {
@@ -23,7 +25,8 @@ export interface ParsedTransactionsCsv {
   invalidRows: InvalidCsvRow[];
 }
 
-const CSV_HEADERS = ['Date', 'Category', 'Amount', 'Note', 'Type', 'Savings correction'];
+const CSV_HEADERS = ['Date', 'Category', 'Amount', 'Note', 'Type', 'Savings correction', 'Payment method'];
+const PAYMENT_METHODS: ReadonlySet<string> = new Set<PaymentMethod>(['cash', 'bank', 'credit-card', 'credit-card-payment']);
 
 // Spreadsheet apps execute cells that start with these characters as formulas.
 const FORMULA_TRIGGER = /^[=+\-@\t\r]/;
@@ -89,6 +92,7 @@ export function buildTransactionsCsv(transactions: Transaction[], categories: Ca
       transaction.note || '',
       transaction.type,
       transaction.savingsCorrection || '',
+      transaction.paymentMethod || '',
     ].map(escapeCsvCell).join(','));
 
   return [CSV_HEADERS.join(','), ...rows].join('\n');
@@ -108,6 +112,7 @@ export function parseTransactionsCsv(csv: string): ParsedTransactionsCsv {
   const noteIndex = headers.indexOf('note');
   const typeIndex = headers.indexOf('type');
   const savingsCorrectionIndex = headers.indexOf('savings correction');
+  const paymentMethodIndex = headers.indexOf('payment method');
 
   if (dateIndex === -1 || categoryIndex === -1 || amountIndex === -1 || typeIndex === -1) {
     throw new Error('CSV must include Date, Category, Amount, and Type columns.');
@@ -124,6 +129,7 @@ export function parseTransactionsCsv(csv: string): ParsedTransactionsCsv {
     const amount = /^\d+(\.\d+)?$/.test(rawAmount) ? Number(rawAmount) : Number.NaN;
     const note = noteIndex === -1 ? '' : unguardCell((cells[noteIndex] || '').trim());
     const type = (cells[typeIndex] || '').trim().toLowerCase();
+    const paymentMethod = paymentMethodIndex === -1 ? '' : (cells[paymentMethodIndex] || '').trim().toLowerCase();
 
     let reason = '';
     if (savingsCorrectionIndex !== -1 && (cells[savingsCorrectionIndex] || '').trim()) reason = 'savings corrections require a full backup';
@@ -131,12 +137,16 @@ export function parseTransactionsCsv(csv: string): ParsedTransactionsCsv {
     else if (!categoryName) reason = 'missing category';
     else if (!Number.isFinite(amount) || amount <= 0) reason = 'invalid amount';
     else if (type !== 'income' && type !== 'expense') reason = 'invalid type';
+    else if (paymentMethod && !PAYMENT_METHODS.has(paymentMethod)) reason = 'invalid payment method';
+    else if (paymentMethod.startsWith('credit-card') && type !== 'expense') reason = 'card entries must be expenses';
 
     if (reason) {
       invalidRows.push({ line, reason });
       continue;
     }
-    rows.push({ date, categoryName, amount, note, type: type as 'income' | 'expense' });
+    const row: ImportedTransactionRow = { date, categoryName, amount, note, type: type as 'income' | 'expense' };
+    if (paymentMethod) row.paymentMethod = paymentMethod as PaymentMethod;
+    rows.push(row);
   }
 
   return { rows, invalidRows };
@@ -151,10 +161,12 @@ export interface CsvImportPlan {
 
 // CSV rows only carry "income" or "expense". Expense rows may belong to any
 // outflow category; reserved savings categories are checked first so savings
-// contributions are not re-created as spending.
+// contributions are not re-created as spending. Income rows match income
+// categories first; an income row named after a spending or savings category
+// is a refund or money moved back from savings (PRD §6, D12).
 const COMPATIBLE_CATEGORY_TYPES: Record<'income' | 'expense', Category['type'][]> = {
   expense: ['savings', 'commitment', 'expense', 'both'],
-  income: ['income', 'both'],
+  income: ['income', 'both', 'expense', 'commitment', 'savings'],
 };
 
 function duplicateKey(input: { date: string; type: string; amount: number; categoryKey: string; note: string }) {

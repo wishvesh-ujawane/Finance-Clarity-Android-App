@@ -1,11 +1,11 @@
 import { addMonths, currentMonth, localDateStr } from '@/lib/domain/periods';
 import {
-  consumptionBetween,
-  consumptionByCategory,
-  totalConsumption,
   totalIncome,
+  type CategoryKinds,
   type MetricTransaction,
 } from '@/lib/domain/finance-metrics';
+import { spendingBetween } from '@/lib/domain/money-groups';
+import type { Category } from '@/lib/types';
 import { formatMonthShort } from '@/lib/format';
 
 export const shiftMonth = addMonths;
@@ -31,12 +31,10 @@ export function getBudgetPill(pct: number) {
   return { label: 'On track', className: 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400' };
 }
 
-/** Income, or consumption spending for `'expense'` (PRD §6). */
-export function getMonthTotal(transactions: readonly MetricTransaction[], month: string, type: 'expense' | 'income') {
-  return type === 'income' ? totalIncome(transactions, month) : totalConsumption(transactions, month);
+/** Income in `month` (PRD §6); refunds and money moved back from savings are not income. */
+export function getMonthIncome(transactions: readonly MetricTransaction[], month: string, kinds?: CategoryKinds) {
+  return totalIncome(transactions, month, { kinds });
 }
-
-export const getExpenseMapForMonth = consumptionByCategory;
 
 export const getMonthKey = currentMonth;
 
@@ -54,7 +52,13 @@ export function addDays(date: Date, days: number) {
   return next;
 }
 
-/** Consumption dated from `start` to `end`, both inclusive local days. */
-export function getDateRangeExpenseTotal(transactions: readonly MetricTransaction[], start: Date, end: Date) {
-  return consumptionBetween(transactions, localDateStr(start), localDateStr(end));
+/** Spending (needs + wants) dated from `start` to `end`, both inclusive local days. */
+export function getDateRangeExpenseTotal(
+  transactions: readonly MetricTransaction[],
+  categories: ReadonlyArray<Pick<Category, 'id' | 'type' | 'group'>>,
+  start: Date,
+  end: Date,
+  kinds?: CategoryKinds,
+) {
+  return spendingBetween(transactions, categories, localDateStr(start), localDateStr(end), { kinds });
 }

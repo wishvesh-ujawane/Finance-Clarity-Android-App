@@ -34,7 +34,7 @@ const STEP_LABEL: Record<Step, string> = {
  * Finish   → `useMonthEndReview.complete()` — banner hides for that month.
  */
 export function MonthEndReviewFlow() {
-  const { isOpen, pendingMonth, skip, dismiss, complete } = useMonthEndReview();
+  const { isOpen, reviewMonth, skip, dismiss, complete } = useMonthEndReview();
   const { getOutstandingCardBalanceAtEndOf, getCardBillPaymentsIn } = useFinance();
   const [step, setStep] = useState<Step>('look-back');
   const [confettiKey, setConfettiKey] = useState(0);
@@ -46,15 +46,15 @@ export function MonthEndReviewFlow() {
     setConfettiKey(k => k + 1);
   }, [isOpen]);
 
-  const showCardBill = pendingMonth !== null && (
-    getOutstandingCardBalanceAtEndOf(pendingMonth) > 0 || getCardBillPaymentsIn(pendingMonth) > 0
+  const showCardBill = reviewMonth !== null && (
+    getOutstandingCardBalanceAtEndOf(reviewMonth) > 0 || getCardBillPaymentsIn(reviewMonth) > 0
   );
   const steps = useMemo<Step[]>(
     () => (showCardBill ? ['look-back', 'card-bill', 'reconcile', 'plan'] : ['look-back', 'reconcile', 'plan']),
     [showCardBill],
   );
 
-  if (!pendingMonth) return null;
+  if (!reviewMonth) return null;
 
   const stepNumber = steps.indexOf(step) + 1;
   const handleContinueFromLookBack = () => setStep(showCardBill ? 'card-bill' : 'reconcile');
@@ -143,13 +143,13 @@ export function MonthEndReviewFlow() {
                 >
                   {step === 'look-back' && (
                     <div className="h-full overflow-y-auto px-4 py-4">
-                      <MonthEndAnalysisCard month={pendingMonth} />
+                      <MonthEndAnalysisCard month={reviewMonth} />
                     </div>
                   )}
                   {step === 'card-bill' && (
                     <div className="h-full px-4 py-4">
                       <MonthEndCardBillCard
-                        reviewMonth={pendingMonth}
+                        reviewMonth={reviewMonth}
                         onContinue={handleContinueToReconcile}
                         onBack={handleBackToAnalysis}
                       />
@@ -158,7 +158,7 @@ export function MonthEndReviewFlow() {
                   {step === 'reconcile' && (
                     <div className="h-full px-4 py-4">
                       <MonthEndReconcileCard
-                        reviewMonth={pendingMonth}
+                        reviewMonth={reviewMonth}
                         onContinue={handleContinueToPlan}
                         onBack={handleBackFromReconcile}
                         onSkip={handleContinueToPlan}
@@ -167,7 +167,7 @@ export function MonthEndReviewFlow() {
                   )}
                   {step === 'plan' && (
                     <div className="h-full px-4 py-4">
-                      <MonthEndBudgetCard reviewMonth={pendingMonth} onFinished={handleBudgetFinished} />
+                      <MonthEndBudgetCard reviewMonth={reviewMonth} onFinished={handleBudgetFinished} />
                     </div>
                   )}
                 </motion.div>

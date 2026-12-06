@@ -19,6 +19,8 @@ import {
   describeCategoryDeleteBlock,
   isCategoryActive,
 } from '@/lib/category-rules';
+import { spendingGroupOf } from '@/lib/domain/money-groups';
+import { SAVINGS_CATEGORY_IDS, SYSTEM_ADJUSTMENT_CATEGORY_IDS, type Category } from '@/lib/types';
 import { cn } from '@/lib/utils';
 
 const COLOR_SWATCHES = [
@@ -27,27 +29,99 @@ const COLOR_SWATCHES = [
   '#84CC16', '#D946EF', '#0EA5E9', '#F43F5E',
 ];
 
-type CategoryType = 'income' | 'expense' | 'commitment';
+/** What a category is for (PRD §6, D12). Needs and wants are spending; the rest are not. */
+type CategoryKind = 'needs' | 'wants' | 'commitment' | 'savings' | 'income';
 
-const TYPE_GROUPS: { key: CategoryType; label: string }[] = [
-  { key: 'expense', label: 'Expense' },
-  { key: 'commitment', label: 'Commitment' },
+const KIND_GROUPS: { key: CategoryKind; label: string }[] = [
+  { key: 'needs', label: 'Needs' },
+  { key: 'wants', label: 'Wants' },
+  { key: 'commitment', label: 'Commitments' },
+  { key: 'savings', label: 'Savings & investments' },
   { key: 'income', label: 'Income' },
 ];
 
-const TYPE_BADGE: Record<CategoryType, { dot: string; text: string }> = {
-  expense: { dot: 'bg-spending', text: 'text-spending' },
-  commitment: { dot: 'bg-warning', text: 'text-warning' },
+const KIND_OPTIONS: { key: CategoryKind; label: string }[] = [
+  { key: 'needs', label: 'Needs' },
+  { key: 'wants', label: 'Wants' },
+  { key: 'commitment', label: 'Commitment' },
+  { key: 'savings', label: 'Savings' },
+  { key: 'income', label: 'Income' },
+];
+
+const KIND_BADGE: Record<CategoryKind, { dot: string; text: string }> = {
+  needs: { dot: 'bg-warning-fill', text: 'text-warning' },
+  wants: { dot: 'bg-spending', text: 'text-spending' },
+  commitment: { dot: 'bg-accent', text: 'text-accent' },
+  savings: { dot: 'bg-savings', text: 'text-savings' },
   income: { dot: 'bg-income', text: 'text-income' },
 };
 
-function CommitmentHint() {
+const KIND_HINT: Record<CategoryKind, string> = {
+  needs: 'Needs = essentials you can\u2019t skip: groceries, bills, health, fuel, child care. Counted as spending.',
+  wants: 'Wants = nice to have: dining out, shopping, leisure, gifts. Counted as spending.',
+  commitment: 'Commitment = fixed monthly outflow: EMI, rent, insurance, family transfers. Shown as money out, not as spending, and planned first in budgets.',
+  savings: 'Savings = money you put away: SIPs, investments, emergency fund. Shown as money out, not as spending.',
+  income: 'Income = money you earn: salary, interest, freelance.',
+};
+
+const RESERVED_SAVINGS: ReadonlySet<string> = new Set(SAVINGS_CATEGORY_IDS);
+const SYSTEM_IDS: ReadonlySet<string> = new Set(SYSTEM_ADJUSTMENT_CATEGORY_IDS);
+
+function kindOf(cat: Pick<Category, 'id' | 'type' | 'group'>): CategoryKind {
+  if (cat.type === 'income') return 'income';
+  if (cat.type === 'commitment') return 'commitment';
+  if (cat.type === 'savings') return 'savings';
+  return spendingGroupOf(cat);
+}
+
+function fieldsFor(kind: CategoryKind): Pick<Category, 'type' | 'group'> {
+  if (kind === 'needs' || kind === 'wants') return { type: 'expense', group: kind };
+  return { type: kind === 'commitment' ? 'commitment' : kind };
+}
+
+/** Kinds a category may switch to. Built-in categories keep the type their features need. */
+function allowedKinds(id: string): CategoryKind[] {
+  if (RESERVED_SAVINGS.has(id)) return ['savings'];
+  if (id === 'other-income' || id === '_adjustment-overlogged') return ['income'];
+  if (id === 'other' || id === '_adjustment-missed-spend') return ['needs', 'wants'];
+  return KIND_OPTIONS.map(o => o.key);
+}
+
+function KindHint({ kind }: { kind: CategoryKind }) {
   return (
-    <div className="flex gap-2 rounded-xl border border-warning/30 bg-warning-tint p-3 text-foreground">
-      <Info size={14} className="mt-0.5 flex-shrink-0 text-warning" />
-      <p className="text-xs leading-relaxed">
-        <span className="font-semibold">Commitment</span> = fixed monthly bill (rent, EMI, SIP, subscriptions). Commitments are excluded from discretionary spend on Analysis.
-      </p>
+    <div className="flex gap-2 rounded-xl border border-border bg-muted/40 p-3 text-foreground" data-testid="category-kind-hint">
+      <Info size={14} className="mt-0.5 flex-shrink-0 text-accent" />
+      <p className="text-xs leading-relaxed">{KIND_HINT[kind]}</p>
+    </div>
+  );
+}
+
+function KindPicker({ value, onChange, allowed, testIdPrefix }: {
+  value: CategoryKind;
+  onChange: (kind: CategoryKind) => void;
+  allowed: CategoryKind[];
+  testIdPrefix: string;
+}) {
+  return (
+    <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="Category kind">
+      {KIND_OPTIONS.filter(o => allowed.includes(o.key)).map(o => (
+        <button
+          key={o.key}
+          type="button"
+          role="radio"
+          aria-checked={value === o.key}
+          onClick={() => onChange(o.key)}
+          className={cn(
+            'tap-target min-h-10 flex-1 rounded-lg px-2 py-2 text-sm font-medium transition-colors',
+            value === o.key
+              ? 'bg-accent text-accent-foreground'
+              : 'bg-card text-muted-foreground border border-border hover:text-foreground',
+          )}
+          data-testid={`${testIdPrefix}-${o.key}`}
+        >
+          {o.label}
+        </button>
+      ))}
     </div>
   );
 }
@@ -65,13 +139,13 @@ export default function Categories() {
   const [editCatName, setEditCatName] = useState('');
   const [editCatIcon, setEditCatIcon] = useState('DollarSign');
   const [editCatColor, setEditCatColor] = useState('#10B981');
-  const [editCatType, setEditCatType] = useState<CategoryType>('expense');
+  const [editCatKind, setEditCatKind] = useState<CategoryKind>('needs');
 
   const [showAddCat, setShowAddCat] = useState(false);
   const [newCatName, setNewCatName] = useState('');
   const [newCatIcon, setNewCatIcon] = useState('DollarSign');
   const [newCatColor, setNewCatColor] = useState('#10B981');
-  const [newCatType, setNewCatType] = useState<CategoryType>('expense');
+  const [newCatKind, setNewCatKind] = useState<CategoryKind>('needs');
 
   const startEditCat = (catId: string) => {
     const cat = categories.find(c => c.id === catId);
@@ -81,7 +155,7 @@ export default function Categories() {
     setEditCatName(cat.name);
     setEditCatIcon(cat.icon);
     setEditCatColor(cat.color);
-    setEditCatType(cat.type === 'both' || cat.type === 'savings' ? 'expense' : cat.type);
+    setEditCatKind(kindOf(cat));
   };
 
   const saveEditCat = () => {
@@ -90,7 +164,7 @@ export default function Categories() {
       name: editCatName.trim(),
       icon: editCatIcon,
       color: editCatColor,
-      type: editCatType,
+      ...fieldsFor(editCatKind),
     });
     if (!result.ok) {
       setDeleteError(result.message);
@@ -103,7 +177,7 @@ export default function Categories() {
     setNewCatName('');
     setNewCatIcon('DollarSign');
     setNewCatColor('#10B981');
-    setNewCatType('expense');
+    setNewCatKind('needs');
     setAddError('');
   };
 
@@ -113,7 +187,7 @@ export default function Categories() {
       name: newCatName.trim(),
       icon: newCatIcon,
       color: newCatColor,
-      type: newCatType,
+      ...fieldsFor(newCatKind),
     });
     if (!result.ok) {
       setAddError(result.message);
@@ -131,17 +205,15 @@ export default function Categories() {
   );
 
   const groupedCategories = useMemo(() => {
-    const buckets: Record<CategoryType, typeof categories> = {
-      expense: [], commitment: [], income: [],
+    const buckets: Record<CategoryKind, typeof categories> = {
+      needs: [], wants: [], commitment: [], savings: [], income: [],
     };
     for (const cat of categories) {
       if (cat.id === '_adjustment-savings') continue;
-      const key: CategoryType =
-        cat.type === 'both' || cat.type === 'savings' ? 'expense' : cat.type;
-      buckets[key].push(cat);
+      buckets[kindOf(cat)].push(cat);
     }
     // Active categories first; inactive ones follow with a badge (DESIGN §13).
-    for (const key of Object.keys(buckets) as CategoryType[]) {
+    for (const key of Object.keys(buckets) as CategoryKind[]) {
       buckets[key] = [...buckets[key].filter(isCategoryActive), ...buckets[key].filter(c => !isCategoryActive(c))];
     }
     return buckets;
@@ -172,13 +244,13 @@ export default function Categories() {
 
       <div className="bg-card border border-border rounded-2xl overflow-hidden">
         <div className="p-3 md:p-4 space-y-1">
-          {TYPE_GROUPS.map(group => {
+          {KIND_GROUPS.map(group => {
             const rows = groupedCategories[group.key];
             if (rows.length === 0) return null;
             return (
-              <div key={group.key} className="space-y-1">
+              <div key={group.key} className="space-y-1" data-testid={`category-group-${group.key}`}>
                 <div className="flex items-center gap-2 px-2 pt-3 pb-1">
-                  <span className={cn('w-1.5 h-1.5 rounded-full', TYPE_BADGE[group.key].dot)} />
+                  <span className={cn('w-1.5 h-1.5 rounded-full', KIND_BADGE[group.key].dot)} />
                   <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
                     {group.label}
                   </p>
@@ -203,36 +275,17 @@ export default function Categories() {
                               className="w-full px-3 py-3 text-[15px] font-medium bg-card rounded-xl border border-border outline-none focus:ring-2 focus:ring-accent"
                               placeholder="Name"
                             />
-                            <div className="flex gap-1.5">
-                              {(['expense', 'commitment', 'income'] as const).map(t => (
-                                <button
-                                  key={t}
-                                  onClick={() => setEditCatType(t)}
-                                  className={cn(
-                                    'tap-target flex-1 min-h-9 py-2 rounded-lg text-sm font-medium capitalize transition-colors',
-                                    editCatType === t
-                                      ? 'bg-accent text-accent-foreground'
-                                      : 'bg-card text-muted-foreground border border-border hover:text-foreground',
-                                  )}
-                                >
-                                  {t}
-                                </button>
-                              ))}
-                            </div>
-                            <AnimatePresence initial={false}>
-                              {editCatType === 'commitment' && (
-                                <motion.div
-                                  key="commit-hint"
-                                  initial={{ opacity: 0, height: 0 }}
-                                  animate={{ opacity: 1, height: 'auto' }}
-                                  exit={{ opacity: 0, height: 0 }}
-                                  transition={{ duration: 0.2, ease: 'easeOut' }}
-                                  style={{ overflow: 'hidden' }}
-                                >
-                                  <CommitmentHint />
-                                </motion.div>
-                              )}
-                            </AnimatePresence>
+                            {SYSTEM_IDS.has(cat.id) ? (
+                              <p className="text-xs text-muted-foreground">Used by the monthly review. Its kind can&rsquo;t change.</p>
+                            ) : (
+                              <KindPicker
+                                value={editCatKind}
+                                onChange={setEditCatKind}
+                                allowed={allowedKinds(cat.id)}
+                                testIdPrefix="edit-category-kind"
+                              />
+                            )}
+                            <KindHint kind={editCatKind} />
                             <div>
                               <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground mb-2">Color</p>
                               <div className="flex flex-wrap gap-2">
@@ -367,8 +420,8 @@ export default function Categories() {
                           <div className="flex-1 min-w-0">
                             <p className="text-[15px] font-semibold text-foreground truncate">{cat.name}</p>
                             <div className="flex items-center gap-1.5 mt-0.5">
-                              <span className={cn('w-1.5 h-1.5 rounded-full', TYPE_BADGE[group.key].dot)} />
-                              <p className={cn('text-[11px] font-medium uppercase tracking-wide', TYPE_BADGE[group.key].text)}>
+                              <span className={cn('w-1.5 h-1.5 rounded-full', KIND_BADGE[group.key].dot)} />
+                              <p className={cn('text-[11px] font-medium uppercase tracking-wide', KIND_BADGE[group.key].text)}>
                                 {group.label}
                               </p>
                               {!isCategoryActive(cat) && (
@@ -427,27 +480,11 @@ export default function Categories() {
                 </div>
                 <div>
                   <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground mb-2 block">
-                    Type
+                    Kind
                   </label>
-                  <div className="flex gap-1.5">
-                    {(['expense', 'commitment', 'income'] as const).map(t => (
-                      <button
-                        key={t}
-                        onClick={() => setNewCatType(t)}
-                        className={cn(
-                          'tap-target flex-1 py-3 rounded-xl text-sm font-medium capitalize transition-colors',
-                          newCatType === t
-                            ? 'bg-accent text-accent-foreground'
-                            : 'bg-muted text-muted-foreground hover:text-foreground',
-                        )}
-                        data-testid={`new-category-type-${t}`}
-                      >
-                        {t}
-                      </button>
-                    ))}
-                  </div>
+                  <KindPicker value={newCatKind} onChange={setNewCatKind} allowed={KIND_OPTIONS.map(o => o.key)} testIdPrefix="new-category-kind" />
                 </div>
-                {newCatType === 'commitment' && <CommitmentHint />}
+                <KindHint kind={newCatKind} />
                 <div>
                   <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground mb-2 block">
                     Color

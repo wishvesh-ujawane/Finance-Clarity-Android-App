@@ -29,6 +29,35 @@ export const MAX_CHANGE_TEXT_LENGTH = 140;
 
 export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
   {
+    date: '2026-12-06',
+    version: '1.0.0',
+    changes: [
+      { kind: 'new', text: 'Mark each category as Needs, Wants, Commitment, or Savings. Spending now means needs plus wants only.' },
+      { kind: 'new', text: 'Commitments and savings show as money going out, but no longer count as spending.' },
+      { kind: 'new', text: 'Plan a month from your take-home pay with one tap: pick a plan from Max saver to More spending.' },
+      { kind: 'fixed', text: 'Budgets no longer count money you have already saved or carried forward as money you can spend.' },
+    ],
+  },
+  {
+    date: '2026-12-06',
+    version: '1.0.0',
+    changes: [
+      { kind: 'new', text: 'Pay a card bill bigger than what you logged: tick the entries the card paid, and the rest is added for you.' },
+      { kind: 'new', text: 'A Today card on the Dashboard shows yesterday\u2019s entries and your card, with quick buttons to add more.' },
+      { kind: 'new', text: 'Record refunds and money moved back from savings. Neither counts as income anymore.' },
+      { kind: 'new', text: 'Select several transactions and move them to another category at once.' },
+    ],
+  },
+  {
+    date: '2026-12-06',
+    version: '1.0.0',
+    changes: [
+      { kind: 'new', text: 'The monthly review now asks your take-home pay for next month and can be done again from Settings.' },
+      { kind: 'new', text: 'CSV export and import now keep which entries were card purchases and card bill payments.' },
+      { kind: 'fixed', text: 'Bank balance adjustments from the monthly review are now saved to the paisa, without long decimals.' },
+    ],
+  },
+  {
     date: '2026-11-14',
     version: '1.0.0',
     changes: [

@@ -22,7 +22,7 @@ describe('readFinanceData', () => {
     expect(result).toEqual({
       ok: true,
       quarantined: [],
-      data: { transactions: [], categories: [], budgets: [], recurringExpenses: [], reconciliations: [], savingsGoal: null },
+      data: { transactions: [], categories: [], budgets: [], recurringExpenses: [], reconciliations: [], budgetPlans: [], savingsGoal: null },
     });
     expect(localStorage.length).toBe(0);
   });

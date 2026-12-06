@@ -12,6 +12,7 @@ import { useFinance } from '@/context/FinanceContext';
 import { useDefaultFabMenu } from '@/hooks/useDefaultFabMenu';
 import { CategoryIcon } from '@/components/CategoryIcon';
 import { BudgetSummaryCard } from '@/components/BudgetSummaryCard';
+import { BudgetPlanPanel } from '@/components/BudgetPlanPanel';
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet';
 import { cn } from '@/lib/utils';
 import { addMonths, formatDateLabel, formatAmount, formatMonthLabel } from '@/lib/finance-utils';
@@ -23,7 +24,7 @@ export default function Budgets() {
   const {
     budgets, categories, transactions,
     updateBudget, deleteBudget, transferBudgetsToMonth,
-    getSpentForCategory, getCarryForward, getTotalIncome, getBudgetBreakdown, selectedMonth,
+    getSpentForCategory, getBudgetBreakdown, selectedMonth,
     openEditSheet, openBudgetSheet,
   } = useFinance();
 
@@ -123,24 +124,6 @@ export default function Budgets() {
   };
 
   const budgetSummary = useMemo(() => getBudgetBreakdown(selectedMonth), [getBudgetBreakdown, selectedMonth]);
-
-  const surplusInfo = useMemo(() => {
-    const carryForward = getCarryForward(selectedMonth);
-    const monthIncome = getTotalIncome(selectedMonth);
-    const available = carryForward + monthIncome;
-    const totalAllocated = currentMonthBudgets.reduce((s, b) => s + b.limit, 0);
-    const surplus = available - totalAllocated;
-    const allocatedPct = available > 0
-      ? (totalAllocated / available) * 100
-      : (totalAllocated > 0 ? 100 : 0);
-    return { available, totalAllocated, surplus, allocatedPct };
-  }, [getCarryForward, getTotalIncome, selectedMonth, currentMonthBudgets]);
-
-  const surplusBarColor =
-    surplusInfo.allocatedPct >= 100 ? 'bg-spending-on-hero'
-    : surplusInfo.allocatedPct >= 75 ? 'bg-warning-fill'
-    : 'bg-income-on-hero';
-  const isOverAllocated = surplusInfo.surplus < 0;
 
   useDefaultFabMenu();
 
@@ -346,29 +329,8 @@ export default function Budgets() {
         <BudgetSummaryCard summary={budgetSummary} monthLabel={formatMonthLabel(selectedMonth)} className="mb-3" />
       )}
 
-      {/* Allocation strip: how much of the available money has a budget. */}
-      <div
-        className="rounded-2xl bg-hero text-hero-foreground px-5 py-4 mb-4"
-        data-testid="budget-surplus-bar"
-      >
-        <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
-          <span className={cn('text-[11px] amount', isOverAllocated ? 'text-spending-on-hero' : 'text-hero-foreground/60')}>
-            {isOverAllocated
-              ? `Budgeted ${formatAmount(Math.abs(surplusInfo.surplus))} more than you have (${formatAmount(surplusInfo.available)})`
-              : `Not yet budgeted · ${formatAmount(surplusInfo.surplus)} of ${formatAmount(surplusInfo.available)}`}
-          </span>
-          <span className="text-[11px] font-semibold text-hero-foreground/80 amount">{Math.round(surplusInfo.allocatedPct)}% budgeted</span>
-        </div>
-        <div className="h-1.5 rounded-full bg-hero-foreground/10 overflow-hidden">
-          <div
-            className={cn('h-full rounded-full transition-all', surplusBarColor)}
-            style={{ width: `${Math.min(surplusInfo.allocatedPct, 100)}%` }}
-          />
-        </div>
-        <p className="mt-1.5 text-[11px] text-hero-foreground/60">
-          Available = carry-forward + {formatMonthLabel(selectedMonth).split(' ')[0]} income. Limits include savings.
-        </p>
-      </div>
+      {/* Take-home plan: what is budgeted against take-home pay, and presets. */}
+      <BudgetPlanPanel month={selectedMonth} className="mb-4" />
 
       {/* Add Budget sheet is mounted globally (see <BudgetSheet /> in App.tsx). */}
 

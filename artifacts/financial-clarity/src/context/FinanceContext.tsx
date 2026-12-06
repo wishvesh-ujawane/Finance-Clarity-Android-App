@@ -1,12 +1,14 @@
-import { createContext, useContext, useState, useEffect, useRef, ReactNode, useCallback } from 'react';
-import { Transaction, Category, Budget, RecurringExpense, SavingsGoal, SAVINGS_CATEGORY_IDS, MonthReconciliation } from '@/lib/types';
+import { createContext, useContext, useState, useEffect, useRef, ReactNode, useCallback, useMemo } from 'react';
+import { Transaction, Category, Budget, BudgetPlan, RecurringExpense, SavingsGoal, SAVINGS_CATEGORY_IDS, SYSTEM_ADJUSTMENT_CATEGORY_IDS, MonthReconciliation } from '@/lib/types';
 import { currentMonth, isValidDateStr, lastDateOfMonth, localDateStr } from '@/lib/domain/periods';
 import {
   balanceThroughEndOf,
   cardBillPaymentLimit,
   cardBillPaymentsAfter,
   cardBillPaymentsIn,
+  cardMatchCandidates,
   carryForward,
+  categoryKinds,
   categorySpent,
   expectedBankBalanceAtEndOf,
   lifetimeBalance,
@@ -14,14 +16,22 @@ import {
   monthSummary,
   outstandingCardAmount,
   outstandingCardAmountThroughEndOf,
+  roundMoney,
   savingsBalanceThroughEndOf,
   totalCommitments,
-  totalConsumption,
   totalDayToDay,
   totalIncome,
   totalSavingsContributions,
+  type CategoryKinds,
   type MonthSummary,
 } from '@/lib/domain/finance-metrics';
+import { groupTotals, type GroupTotals } from '@/lib/domain/money-groups';
+import {
+  applyBudgetLines,
+  planBudgetLinesApply,
+  suggestTakeHome as suggestTakeHomeFor,
+  type PlanLine,
+} from '@/lib/domain/budget-plan';
 import {
   canDeactivateCategory,
   activeRecurringRulesIn,
@@ -41,10 +51,27 @@ import { getLastDueMonthBeforeDate, planRecurringGeneration } from '@/lib/domain
 import { applyBudgetCopy, budgetCopyCount, budgetSummary, planBudgetCopy, type BudgetSummary } from '@/lib/domain/budgets';
 
 const SAVINGS_CATEGORY_ID_SET: ReadonlySet<string> = new Set(SAVINGS_CATEGORY_IDS);
+const SYSTEM_ADJUSTMENT_ID_SET: ReadonlySet<string> = new Set(SYSTEM_ADJUSTMENT_CATEGORY_IDS);
 
 /** Result of a finance write: state changes only when the save succeeded. */
 export type FinanceWriteResult = { ok: true } | { ok: false; message: string };
 export type DeleteCategoryResult = CategoryDeleteCheck | { ok: false; reason: 'storage'; message: string };
+
+/**
+ * Initial mode for the entry sheet. `refund` and `withdrawal` are income
+ * entries in a spending or savings category (PRD §6, D12).
+ */
+export type SheetMode = 'expense' | 'income' | 'save' | 'refund' | 'withdrawal';
+
+/** A card bill payment, optionally matched to entries paid by card (PRD FR-04, D12). */
+export interface CardBillInput {
+  date: string;
+  amount: number;
+  /** Entries to mark "Paid with credit card" before the payment is saved. */
+  markAsCard?: string[];
+  /** Card spending that was never logged, added as a card purchase on `date`. */
+  untracked?: { categoryId: string; amount: number; note?: string };
+}
 
 interface FinanceData {
   transactions: Transaction[];
@@ -53,6 +80,7 @@ interface FinanceData {
   recurringExpenses: RecurringExpense[];
   reconciliations: MonthReconciliation[];
   savingsGoal: SavingsGoal;
+  budgetPlans: BudgetPlan[];
 }
 
 const STORAGE_KEY_FOR: Record<keyof FinanceData, FinanceStorageKey> = {
@@ -62,6 +90,7 @@ const STORAGE_KEY_FOR: Record<keyof FinanceData, FinanceStorageKey> = {
   recurringExpenses: 'recurring',
   reconciliations: 'reconciliations',
   savingsGoal: 'savingsGoal',
+  budgetPlans: 'budgetPlans',
 };
 
 /** Canonical per-month summary (defined in `lib/domain/finance-metrics`). */
@@ -171,27 +200,51 @@ interface FinanceContextType {
   deleteRecurring: (id: string) => FinanceWriteResult;
   toggleRecurringActive: (id: string) => FinanceWriteResult;
   setSavingsGoal: (goal: SavingsGoal) => FinanceWriteResult;
+  /** Take-home plans per month (PRD FR-05, D12). */
+  budgetPlans: BudgetPlan[];
+  /** Saved take-home for `month`, or null. */
+  getTakeHome: (month: string) => number | null;
+  /** Take-home to offer for `month`: saved, earlier plan, or last month's income. */
+  suggestTakeHome: (month: string) => number | null;
+  /** Saves the take-home for `month`. */
+  setTakeHome: (month: string, takeHome: number) => FinanceWriteResult;
+  /** Sets budget limits for `month` from a plan and saves its take-home, in one save. */
+  applyBudgetPlan: (input: { month: string; takeHome: number; presetId: string; lines: PlanLine[] }) =>
+    { ok: true; count: number } | { ok: false; message: string };
+  /** Moves entries to another category in one save. */
+  recategorizeTransactions: (ids: string[], categoryId: string) => FinanceWriteResult;
+  /** How categories classify entries (savings, refunds, commitments). */
+  categoryKinds: CategoryKinds;
   selectedMonth: string;
   setSelectedMonth: (m: string) => void;
   isSheetOpen: boolean;
   editingTransaction: Transaction | null;
   /** Initial mode to seed the Add Transaction sheet with. Null falls back to 'expense'. */
-  sheetInitialMode: 'expense' | 'income' | 'save' | null;
-  openSheet: (initialMode?: 'expense' | 'income' | 'save') => void;
+  sheetInitialMode: SheetMode | null;
+  /** Initial date for a new entry (`YYYY-MM-DD`), or null for today. */
+  sheetInitialDate: string | null;
+  openSheet: (initialMode?: SheetMode, options?: { date?: string }) => void;
   openEditSheet: (t: Transaction) => void;
   closeSheet: () => void;
   /** Global Add Budget sheet state (rendered once in App root). */
   isBudgetSheetOpen: boolean;
   openBudgetSheet: () => void;
   closeBudgetSheet: () => void;
+  /** Global "On your card" sheet state (rendered once in App root). */
+  isCardSheetOpen: boolean;
+  openCardSheet: () => void;
+  closeCardSheet: () => void;
   getTotalIncome: (month?: string) => number;
+  /** Spending: needs plus wants (commitments and savings are not spending). */
   getTotalExpenses: (month?: string) => number;
   getTotalSavings: (month?: string) => number;
   /** Commitments: consumption expenses in commitment-type categories. */
   getTotalCommitments: (month?: string) => number;
-  /** Day-to-day: consumption expenses excluding commitments and savings. */
+  /** Day-to-day: consumption expenses excluding commitments and savings (same as spending). */
   getTotalDayToDay: (month?: string) => number;
-  /** Per-month budget totals split by category type (dayToDay / commitments / savings).
+  /** Outflow by group: needs, wants, commitments, savings. */
+  getGroupTotals: (month?: string) => GroupTotals;
+  /** Per-month budget totals split by group (needs / wants / commitments / savings).
    * Each bucket also reports spending in its categories that have no budget. */
   getBudgetBreakdown: (month?: string) => BudgetSummary;
   getBalance: (month?: string) => number;
@@ -223,6 +276,11 @@ interface FinanceContextType {
   recordCardBillPayment: (month: string, amount: number) => FinanceWriteResult;
   /** Records a card bill payment dated `date` (not in the future); refuses more than the unpaid amount. */
   recordCardBillPaymentOn: (date: string, amount: number) => FinanceWriteResult;
+  /**
+   * Records a card bill payment on `date`, first marking `markAsCard` entries
+   * as card purchases and adding any untracked card spending, in one save.
+   */
+  recordCardBill: (input: CardBillInput) => FinanceWriteResult;
   /** Return the reconciliation record for `month`, or null if the month
    * has not been reconciled yet. */
   getReconciliationFor: (month: string) => MonthReconciliation | null;
@@ -272,6 +330,7 @@ const EMPTY_STORED_DATA: StoredFinanceData = {
   budgets: [],
   recurringExpenses: [],
   reconciliations: [],
+  budgetPlans: [],
   savingsGoal: null,
 };
 
@@ -284,6 +343,7 @@ function toFinanceData(stored: StoredFinanceData): FinanceData {
     recurringExpenses: stored.recurringExpenses,
     reconciliations: stored.reconciliations,
     savingsGoal: stored.savingsGoal ?? emptySavingsGoal(),
+    budgetPlans: stored.budgetPlans,
   };
 }
 
@@ -307,18 +367,23 @@ export function FinanceProvider({ children, initialLoad }: FinanceProviderProps)
   const [recurringExpenses, setRecurringExpenses] = useState<RecurringExpense[]>(initial.data.recurringExpenses);
   const [reconciliations, setReconciliations] = useState<MonthReconciliation[]>(initial.data.reconciliations);
   const [savingsGoal, setSavingsGoalState] = useState<SavingsGoal>(initial.data.savingsGoal);
+  const [budgetPlans, setBudgetPlans] = useState<BudgetPlan[]>(initial.data.budgetPlans);
   const [selectedMonth, setSelectedMonth] = useState<string>(currentMonth);
   const [isSheetOpen, setIsSheetOpen] = useState(false);
   const [editingTransaction, setEditingTransaction] = useState<Transaction | null>(null);
-  const [sheetInitialMode, setSheetInitialMode] = useState<'expense' | 'income' | 'save' | null>(null);
+  const [sheetInitialMode, setSheetInitialMode] = useState<SheetMode | null>(null);
+  const [sheetInitialDate, setSheetInitialDate] = useState<string | null>(null);
   const [isBudgetSheetOpen, setIsBudgetSheetOpen] = useState(false);
+  const [isCardSheetOpen, setIsCardSheetOpen] = useState(false);
   const [lastChangedAt, setLastChangedAt] = useState<number>(0);
   const [storageError, setStorageError] = useState<string | null>(null);
 
   // Latest committed data, so consecutive writes in one event never build on
   // stale state. Synced from React state on every render.
-  const latest = useRef<FinanceData>({ transactions, categories, budgets, recurringExpenses, reconciliations, savingsGoal });
-  latest.current = { transactions, categories, budgets, recurringExpenses, reconciliations, savingsGoal };
+  const latest = useRef<FinanceData>({ transactions, categories, budgets, recurringExpenses, reconciliations, savingsGoal, budgetPlans });
+  latest.current = { transactions, categories, budgets, recurringExpenses, reconciliations, savingsGoal, budgetPlans };
+
+  const kinds = useMemo(() => categoryKinds(categories), [categories]);
 
   // Persist first (ARCHITECTURE §6.2): write storage, then update React state
   // only if every write succeeded. Multi-key writes roll back together.
@@ -337,6 +402,7 @@ export function FinanceProvider({ children, initialLoad }: FinanceProviderProps)
     if (changes.recurringExpenses) setRecurringExpenses(changes.recurringExpenses);
     if (changes.reconciliations) setReconciliations(changes.reconciliations);
     if (changes.savingsGoal) setSavingsGoalState(changes.savingsGoal);
+    if (changes.budgetPlans) setBudgetPlans(changes.budgetPlans);
     setLastChangedAt(Date.now());
     return { ok: true };
   }, []);
@@ -406,9 +472,7 @@ export function FinanceProvider({ children, initialLoad }: FinanceProviderProps)
       transactions: [...items.map(t => ({ ...t, id: createId() })), ...latest.current.transactions],
     };
     if (newCategories.length > 0) {
-      // Savings type is reserved for the two hardcoded categories.
-      const safe = newCategories.map(c => ({ ...c, type: c.type === 'savings' ? 'expense' as const : c.type, active: true }));
-      changes.categories = [...latest.current.categories, ...safe];
+      changes.categories = [...latest.current.categories, ...newCategories.map(c => ({ ...c, active: true }))];
     }
     const result = commit(changes);
     return result.ok ? { ok: true, count: items.length } : result;
@@ -432,10 +496,9 @@ export function FinanceProvider({ children, initialLoad }: FinanceProviderProps)
   [commit]);
 
   const addCategory = useCallback((c: Omit<Category, 'id'>): { ok: true; category: Category } | { ok: false; message: string } => {
-    // Savings type is reserved for the two hardcoded categories.
     if (findActiveNameClash(latest.current.categories, c.name)) return { ok: false, message: duplicateNameMessage(c.name) };
-    const safeType: Category['type'] = c.type === 'savings' ? 'expense' : c.type;
-    const newCat: Category = { ...c, type: safeType, active: true, id: createId() };
+    const newCat: Category = { ...c, active: true, id: createId() };
+    if (newCat.type !== 'expense' && newCat.type !== 'both') delete newCat.group;
     const result = commit({ categories: [...latest.current.categories, newCat] });
     return result.ok ? { ok: true, category: newCat } : result;
   }, [commit]);
@@ -452,11 +515,11 @@ export function FinanceProvider({ children, initialLoad }: FinanceProviderProps)
         const active = c.active;
         // For hardcoded savings categories, force type='savings' to preserve invariant.
         if (SAVINGS_CATEGORY_ID_SET.has(id)) {
-          return { ...updates, type: 'savings', active, id };
+          return { ...updates, type: 'savings', active, id, group: undefined };
         }
-        // Disallow promoting a non-savings category to 'savings' via update.
-        const safeType: Category['type'] = updates.type === 'savings' ? c.type : updates.type;
-        return { ...updates, type: safeType, active, id };
+        const next: Category = { ...updates, active, id };
+        if (next.type !== 'expense' && next.type !== 'both') delete next.group;
+        return next;
       }),
     });
   }, [commit]);
@@ -510,15 +573,17 @@ export function FinanceProvider({ children, initialLoad }: FinanceProviderProps)
     return result.ok ? { ok: true as const, count } : result;
   }, [commit]);
 
-  const openSheet = useCallback((initialMode?: 'expense' | 'income' | 'save') => {
+  const openSheet = useCallback((initialMode?: SheetMode, options?: { date?: string }) => {
     setEditingTransaction(null);
     setSheetInitialMode(initialMode ?? null);
+    setSheetInitialDate(options?.date && isValidDateStr(options.date) ? options.date : null);
     setIsSheetOpen(true);
   }, []);
 
   const openEditSheet = useCallback((t: Transaction) => {
     setEditingTransaction(t);
     setSheetInitialMode(null);
+    setSheetInitialDate(null);
     setIsSheetOpen(true);
   }, []);
 
@@ -526,6 +591,7 @@ export function FinanceProvider({ children, initialLoad }: FinanceProviderProps)
     setIsSheetOpen(false);
     setEditingTransaction(null);
     setSheetInitialMode(null);
+    setSheetInitialDate(null);
   }, []);
 
   const openBudgetSheet = useCallback(() => {
@@ -535,6 +601,80 @@ export function FinanceProvider({ children, initialLoad }: FinanceProviderProps)
   const closeBudgetSheet = useCallback(() => {
     setIsBudgetSheetOpen(false);
   }, []);
+
+  const openCardSheet = useCallback(() => setIsCardSheetOpen(true), []);
+  const closeCardSheet = useCallback(() => setIsCardSheetOpen(false), []);
+
+  const getTakeHome = useCallback(
+    (month: string) => budgetPlans.find(p => p.month === month)?.takeHome ?? null,
+    [budgetPlans],
+  );
+
+  const suggestTakeHome = useCallback(
+    (month: string) => suggestTakeHomeFor(budgetPlans, transactions, categories, month),
+    [budgetPlans, transactions, categories],
+  );
+
+  const withPlan = (plans: BudgetPlan[], month: string, takeHome: number, presetId?: string): BudgetPlan[] => {
+    const previous = plans.find(p => p.month === month);
+    const next: BudgetPlan = { month, takeHome: roundMoney(takeHome) };
+    const keptPreset = presetId ?? previous?.presetId;
+    if (keptPreset) next.presetId = keptPreset;
+    return [...plans.filter(p => p.month !== month), next].sort((a, b) => a.month.localeCompare(b.month));
+  };
+
+  const setTakeHome = useCallback((month: string, takeHome: number): FinanceWriteResult => {
+    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return { ok: false, message: 'Choose a valid month. Nothing was saved.' };
+    if (!Number.isFinite(takeHome) || takeHome <= 0) {
+      return { ok: false, message: 'Enter a take-home amount greater than zero. Nothing was saved.' };
+    }
+    return commit({ budgetPlans: withPlan(latest.current.budgetPlans, month, takeHome) });
+  }, [commit]);
+
+  const applyBudgetPlan = useCallback((input: { month: string; takeHome: number; presetId: string; lines: PlanLine[] }) => {
+    const { month, takeHome, presetId, lines } = input;
+    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return { ok: false as const, message: 'Choose a valid month. Nothing was saved.' };
+    if (!Number.isFinite(takeHome) || takeHome <= 0) {
+      return { ok: false as const, message: 'Enter a take-home amount greater than zero. Nothing was saved.' };
+    }
+    const byId = new Map(latest.current.categories.map(c => [c.id, c] as const));
+    const valid = lines.filter(l => Number.isFinite(l.limit) && l.limit > 0 && byId.has(l.categoryId));
+    if (valid.some(l => !isCategoryActive(byId.get(l.categoryId) as Category) &&
+      !latest.current.budgets.some(b => b.month === month && b.categoryId === l.categoryId))) {
+      return { ok: false as const, message: INACTIVE_CATEGORY_MESSAGE };
+    }
+    const plan = planBudgetLinesApply(latest.current.budgets, valid, month);
+    const result = commit({
+      budgets: applyBudgetLines(latest.current.budgets, plan, month, createId),
+      budgetPlans: withPlan(latest.current.budgetPlans, month, takeHome, presetId),
+    });
+    return result.ok ? { ok: true as const, count: valid.length } : result;
+  }, [commit]);
+
+  // Moving entries keeps every other field. Bill payments and savings
+  // corrections keep their category; an expense can't move to an income category.
+  const recategorizeTransactions = useCallback((ids: string[], categoryId: string): FinanceWriteResult => {
+    const target = latest.current.categories.find(c => c.id === categoryId);
+    if (!target || SYSTEM_ADJUSTMENT_ID_SET.has(categoryId)) {
+      return { ok: false, message: 'Choose a category. Nothing was changed.' };
+    }
+    if (!isCategoryActive(target)) return { ok: false, message: INACTIVE_CATEGORY_MESSAGE };
+    const wanted = new Set(ids);
+    const selected = latest.current.transactions.filter(t => wanted.has(t.id));
+    if (selected.length === 0) return { ok: false, message: 'Select at least one entry. Nothing was changed.' };
+    if (selected.some(t => t.savingsCorrection || t.paymentMethod === 'credit-card-payment' || SYSTEM_ADJUSTMENT_ID_SET.has(t.categoryId))) {
+      return { ok: false, message: 'Card bill payments and reconciliation entries can\u2019t be moved. Nothing was changed.' };
+    }
+    if (target.type === 'income' && selected.some(t => t.type === 'expense')) {
+      return { ok: false, message: 'Expenses can\u2019t move to an income category. Nothing was changed.' };
+    }
+    if (target.type === 'savings' && selected.some(t => t.paymentMethod === 'credit-card')) {
+      return { ok: false, message: 'Card purchases can\u2019t move to a savings category. Nothing was changed.' };
+    }
+    return commit({
+      transactions: latest.current.transactions.map(t => (wanted.has(t.id) ? { ...t, categoryId } : t)),
+    });
+  }, [commit]);
 
   // A new or edited recurring rule needs an active category (DATABASE §6.2).
   const addRecurring = useCallback((r: Omit<RecurringExpense, 'id' | 'lastGeneratedMonth'>): FinanceWriteResult => {
@@ -616,6 +756,7 @@ export function FinanceProvider({ children, initialLoad }: FinanceProviderProps)
     setRecurringExpenses(next.recurringExpenses);
     setReconciliations(next.reconciliations);
     setSavingsGoalState(next.savingsGoal);
+    setBudgetPlans(next.budgetPlans);
     setLastChangedAt(Date.now());
   }, []);
 
@@ -662,33 +803,39 @@ export function FinanceProvider({ children, initialLoad }: FinanceProviderProps)
     processRecurring();
   }, [recurringExpenses, processRecurring]);
 
-  // Every total below comes from lib/domain/finance-metrics (PRD §6); the
-  // context only supplies the selected month and today's date.
+  // Every total below comes from lib/domain (PRD §6); the context only
+  // supplies the selected month, today's date, and the category kinds.
   const getTotalIncome = useCallback((month?: string) =>
-    totalIncome(transactions, month || selectedMonth), [transactions, selectedMonth]);
+    totalIncome(transactions, month || selectedMonth, { kinds }), [transactions, selectedMonth, kinds]);
 
   const getTotalExpenses = useCallback((month?: string) =>
-    totalConsumption(transactions, month || selectedMonth), [transactions, selectedMonth]);
+    totalDayToDay(transactions, categories, month || selectedMonth, { kinds }), [transactions, categories, selectedMonth, kinds]);
 
   const getTotalSavings = useCallback((month?: string) =>
-    totalSavingsContributions(transactions, month || selectedMonth), [transactions, selectedMonth]);
+    totalSavingsContributions(transactions, month || selectedMonth, { kinds }), [transactions, selectedMonth, kinds]);
 
   const getTotalCommitments = useCallback((month?: string) =>
-    totalCommitments(transactions, categories, month || selectedMonth), [transactions, categories, selectedMonth]);
+    totalCommitments(transactions, categories, month || selectedMonth, { kinds }), [transactions, categories, selectedMonth, kinds]);
 
   const getTotalDayToDay = useCallback((month?: string) =>
-    totalDayToDay(transactions, categories, month || selectedMonth), [transactions, categories, selectedMonth]);
+    totalDayToDay(transactions, categories, month || selectedMonth, { kinds }), [transactions, categories, selectedMonth, kinds]);
+
+  const getGroupTotals = useCallback((month?: string) =>
+    groupTotals(transactions, categories, month || selectedMonth, { kinds }), [transactions, categories, selectedMonth, kinds]);
 
   const getBalance = useCallback((month?: string) =>
-    monthlyNet(transactions, month || selectedMonth), [transactions, selectedMonth]);
+    monthlyNet(transactions, month || selectedMonth, { kinds }), [transactions, selectedMonth, kinds]);
 
-  const getCarryForward = useCallback((month: string) => carryForward(transactions, month), [transactions]);
+  const getCarryForward = useCallback((month: string) => carryForward(transactions, month, { kinds }), [transactions, kinds]);
 
-  const getNetBalanceToDate = useCallback(() => lifetimeBalance(transactions, localDateStr(new Date())), [transactions]);
+  const getNetBalanceToDate = useCallback(
+    () => lifetimeBalance(transactions, localDateStr(new Date()), { kinds }),
+    [transactions, kinds],
+  );
 
   const getCumulativeNetBalanceThroughEndOf = useCallback(
-    (month: string) => balanceThroughEndOf(transactions, month),
-    [transactions],
+    (month: string) => balanceThroughEndOf(transactions, month, { kinds }),
+    [transactions, kinds],
   );
 
   const getOutstandingCardBalance = useCallback(() => outstandingCardAmount(transactions), [transactions]);
@@ -711,22 +858,59 @@ export function FinanceProvider({ children, initialLoad }: FinanceProviderProps)
   );
 
   const getExpectedBankBalanceAtEndOf = useCallback(
-    (month: string) => expectedBankBalanceAtEndOf(transactions, month),
-    [transactions],
+    (month: string) => expectedBankBalanceAtEndOf(transactions, month, { kinds }),
+    [transactions, kinds],
   );
 
   const getSavingsBalanceAtEndOf = useCallback(
-    (month: string) => savingsBalanceThroughEndOf(transactions, month),
-    [transactions],
+    (month: string) => savingsBalanceThroughEndOf(transactions, month, { kinds }),
+    [transactions, kinds],
   );
 
   // A card bill payment is a transfer, not spending (PRD §6): it lowers the
-  // outstanding card amount and the expected bank balance only.
-  const saveCardBillPayment = useCallback((date: string, amount: number): FinanceWriteResult => {
+  // outstanding card amount and the expected bank balance only. When the bill
+  // is larger than the logged card purchases, the entries the user ticks are
+  // marked as card purchases and any rest is added as untracked card
+  // spending, all in the same save (PRD FR-04, D12).
+  const saveCardBill = useCallback((input: CardBillInput): FinanceWriteResult => {
+    const { date } = input;
+    const amount = roundMoney(input.amount);
     if (!Number.isFinite(amount) || amount <= 0) {
       return { ok: false, message: 'Enter an amount greater than zero. Nothing was saved.' };
     }
-    const limit = cardBillPaymentLimit(latest.current.transactions, date);
+    const current = latest.current.transactions;
+    let next = current;
+    const marks = new Set(input.markAsCard ?? []);
+    if (marks.size > 0) {
+      const currentKinds = categoryKinds(latest.current.categories);
+      const eligible = new Set(cardMatchCandidates(current, date, currentKinds).map(t => t.id));
+      if ([...marks].some(id => !eligible.has(id))) {
+        return { ok: false, message: 'Some ticked entries can\u2019t be marked as card purchases. Nothing was saved.' };
+      }
+      next = next.map(t => (marks.has(t.id) ? { ...t, paymentMethod: 'credit-card' as const } : t));
+    }
+    if (input.untracked) {
+      const untrackedAmount = roundMoney(input.untracked.amount);
+      const category = latest.current.categories.find(c => c.id === input.untracked?.categoryId);
+      if (!Number.isFinite(untrackedAmount) || untrackedAmount <= 0) {
+        return { ok: false, message: 'Enter an untracked amount greater than zero. Nothing was saved.' };
+      }
+      if (!category || SYSTEM_ADJUSTMENT_ID_SET.has(category.id) ||
+        (category.type !== 'expense' && category.type !== 'commitment' && category.type !== 'both')) {
+        return { ok: false, message: 'Choose a spending category for the untracked card spending. Nothing was saved.' };
+      }
+      if (!isCategoryActive(category)) return { ok: false, message: INACTIVE_CATEGORY_MESSAGE };
+      next = [{
+        id: createId(),
+        type: 'expense',
+        amount: untrackedAmount,
+        categoryId: category.id,
+        note: input.untracked.note?.trim() || 'Untracked card spending',
+        date,
+        paymentMethod: 'credit-card',
+      }, ...next];
+    }
+    const limit = cardBillPaymentLimit(next, date);
     if (amount > limit + 0.005) {
       return { ok: false, message: 'That is more than the unpaid card amount. Nothing was saved.' };
     }
@@ -739,23 +923,28 @@ export function FinanceProvider({ children, initialLoad }: FinanceProviderProps)
       date,
       paymentMethod: 'credit-card-payment',
     };
-    return commit({ transactions: [payment, ...latest.current.transactions] });
+    return commit({ transactions: [payment, ...next] });
   }, [commit]);
 
   const recordCardBillPayment = useCallback(
-    (month: string, amount: number): FinanceWriteResult => saveCardBillPayment(lastDateOfMonth(month), amount),
-    [saveCardBillPayment],
+    (month: string, amount: number): FinanceWriteResult => saveCardBill({ date: lastDateOfMonth(month), amount }),
+    [saveCardBill],
   );
 
-  const recordCardBillPaymentOn = useCallback((date: string, amount: number): FinanceWriteResult => {
-    if (!isValidDateStr(date)) {
+  const recordCardBill = useCallback((input: CardBillInput): FinanceWriteResult => {
+    if (!isValidDateStr(input.date)) {
       return { ok: false, message: 'Choose a valid payment date. Nothing was saved.' };
     }
-    if (date > localDateStr(new Date())) {
+    if (input.date > localDateStr(new Date())) {
       return { ok: false, message: 'The payment date cannot be in the future. Nothing was saved.' };
     }
-    return saveCardBillPayment(date, amount);
-  }, [saveCardBillPayment]);
+    return saveCardBill(input);
+  }, [saveCardBill]);
+
+  const recordCardBillPaymentOn = useCallback(
+    (date: string, amount: number): FinanceWriteResult => recordCardBill({ date, amount }),
+    [recordCardBill],
+  );
 
   const getReconciliationFor = useCallback(
     (month: string): MonthReconciliation | null =>
@@ -788,11 +977,14 @@ export function FinanceProvider({ children, initialLoad }: FinanceProviderProps)
       }
 
       let savingsAdjustment: Transaction | undefined;
+      const currentKinds = categoryKinds(latest.current.categories);
       if (savings) {
         if (!Number.isFinite(savings.actualBalance) || savings.actualBalance < 0) {
           return { ok: false, message: 'Enter a valid savings balance. Nothing was saved.' };
         }
-        const difference = savings.actualBalance - savingsBalanceThroughEndOf(latest.current.transactions, month);
+        const difference = roundMoney(
+          savings.actualBalance - savingsBalanceThroughEndOf(latest.current.transactions, month, { kinds: currentKinds }),
+        );
         if (!Number.isFinite(difference)) {
           return { ok: false, message: 'These balances are too large to calculate. Nothing was saved.' };
         }
@@ -816,8 +1008,8 @@ export function FinanceProvider({ children, initialLoad }: FinanceProviderProps)
         const withSavings = savingsAdjustment
           ? [savingsAdjustment, ...latest.current.transactions]
           : latest.current.transactions;
-        const currentExpected = expectedBankBalanceAtEndOf(withSavings, month);
-        if (!Number.isFinite(currentExpected) || !Number.isFinite(balanceThroughEndOf(withSavings, month))) {
+        const currentExpected = expectedBankBalanceAtEndOf(withSavings, month, { kinds: currentKinds });
+        if (!Number.isFinite(currentExpected) || !Number.isFinite(balanceThroughEndOf(withSavings, month, { kinds: currentKinds }))) {
           return { ok: false, message: 'These balances are too large to calculate. Nothing was saved.' };
         }
         if (Math.abs(currentExpected - expectedBalance) >= 0.005 ||
@@ -828,12 +1020,13 @@ export function FinanceProvider({ children, initialLoad }: FinanceProviderProps)
 
       let adjustmentTxnId: string | undefined;
       let adjustment: Transaction | undefined;
-      if (adjustmentAmount !== undefined && adjustmentAmount !== 0) {
+      if (adjustmentAmount !== undefined && roundMoney(adjustmentAmount) !== 0) {
         // Last calendar day of `month`.
         const [yStr, mStr] = month.split('-').map(Number);
         const lastDay = new Date(yStr, mStr, 0).getDate();
         const dateIso = `${month}-${String(lastDay).padStart(2, '0')}`;
-        const amt = Math.abs(adjustmentAmount);
+        // Balances are sums of decimals; store whole paise, never float noise.
+        const amt = roundMoney(Math.abs(adjustmentAmount));
         const id = createId();
         adjustmentTxnId = id;
         adjustment = adjustmentAmount > 0
@@ -881,22 +1074,19 @@ export function FinanceProvider({ children, initialLoad }: FinanceProviderProps)
   );
 
   const getSpentForCategory = useCallback(
-    (categoryId: string, month: string) => categorySpent(transactions, categoryId, month),
-    [transactions],
+    (categoryId: string, month: string) => categorySpent(transactions, categoryId, month, { kinds }),
+    [transactions, kinds],
   );
 
-  // Three-bucket budget breakdown by category type, driven off `cat.type`.
-  // Budgets whose category is 'expense' or 'both' land in dayToDay; 'commitment'
-  // in commitments; 'savings' in savings. Unknown-category rows fall into
-  // dayToDay (safe default — matches the pre-split behavior).
+  // Budget breakdown by money group (needs, wants, commitments, savings).
   const getBudgetBreakdown = useCallback(
     (month?: string) => budgetSummary(transactions, categories, budgets, month || selectedMonth),
     [transactions, categories, budgets, selectedMonth],
   );
 
   const getMonthSummary = useCallback(
-    (month?: string): MonthSummary => monthSummary(transactions, month || selectedMonth),
-    [transactions, selectedMonth],
+    (month?: string): MonthSummary => monthSummary(transactions, month || selectedMonth, { kinds }),
+    [transactions, selectedMonth, kinds],
   );
 
   return (
@@ -909,12 +1099,15 @@ export function FinanceProvider({ children, initialLoad }: FinanceProviderProps)
       addBudget, updateBudget, deleteBudget, transferBudgetsToMonth,
       addRecurring, updateRecurring, deleteRecurring, toggleRecurringActive,
       setSavingsGoal,
+      budgetPlans, getTakeHome, suggestTakeHome, setTakeHome, applyBudgetPlan,
+      recategorizeTransactions, categoryKinds: kinds,
       selectedMonth, setSelectedMonth,
-      isSheetOpen, editingTransaction, sheetInitialMode,
+      isSheetOpen, editingTransaction, sheetInitialMode, sheetInitialDate,
       openSheet, openEditSheet, closeSheet,
       isBudgetSheetOpen, openBudgetSheet, closeBudgetSheet,
-      getTotalIncome, getTotalExpenses, getTotalSavings, getBalance, getCarryForward, getNetBalanceToDate, getCumulativeNetBalanceThroughEndOf, getOutstandingCardBalance, getOutstandingCardBalanceAtEndOf, getCardBillPaymentsIn, getCardBillPaymentsAfter, getCardBillPaymentLimit, getExpectedBankBalanceAtEndOf, getSavingsBalanceAtEndOf, recordCardBillPayment, recordCardBillPaymentOn, getReconciliationFor, addReconciliation, getSpentForCategory,
-      getTotalCommitments, getTotalDayToDay, getBudgetBreakdown,
+      isCardSheetOpen, openCardSheet, closeCardSheet,
+      getTotalIncome, getTotalExpenses, getTotalSavings, getBalance, getCarryForward, getNetBalanceToDate, getCumulativeNetBalanceThroughEndOf, getOutstandingCardBalance, getOutstandingCardBalanceAtEndOf, getCardBillPaymentsIn, getCardBillPaymentsAfter, getCardBillPaymentLimit, getExpectedBankBalanceAtEndOf, getSavingsBalanceAtEndOf, recordCardBillPayment, recordCardBillPaymentOn, recordCardBill, getReconciliationFor, addReconciliation, getSpentForCategory,
+      getTotalCommitments, getTotalDayToDay, getGroupTotals, getBudgetBreakdown,
       getMonthSummary,
       reloadFromStorage, processRecurring, lastChangedAt,
       storageError, clearStorageError,

@@ -52,7 +52,7 @@ test.describe('input-driven journey', () => {
     await expect(page.getByRole('heading', { name: 'Categories' })).toBeVisible();
     await page.getByTestId('fab-add-category').click();
     await page.getByTestId('new-category-name').fill('Coffee');
-    await page.getByTestId('new-category-type-expense').click();
+    await page.getByTestId('new-category-kind-needs').click();
     await page.getByTestId('new-category-create').click();
     await expect(page.getByText('Coffee', { exact: true })).toBeVisible();
 

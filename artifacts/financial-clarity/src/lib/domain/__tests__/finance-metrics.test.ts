@@ -5,7 +5,9 @@ import {
   cardBillPaymentLimit,
   cardBillPaymentsAfter,
   cardBillPaymentsIn,
+  cardMatchCandidates,
   carryForward,
+  categoryKinds,
   categorySpent,
   consumptionBetween,
   consumptionByCategory,
@@ -14,13 +16,17 @@ import {
   isCardBillPayment,
   isCardPurchase,
   isConsumptionExpense,
+  isIncome,
+  isRefund,
   isSavingsContribution,
+  isSavingsWithdrawal,
   lifetimeBalance,
   monthlyNet,
   monthSummary,
   outstandingCardAmount,
   outstandingCardAmountThrough,
   outstandingCardAmountThroughEndOf,
+  roundMoney,
   savingsBalanceThroughEndOf,
   totalCommitments,
   totalConsumption,
@@ -218,6 +224,7 @@ describe('monthSummary', () => {
     expect(monthSummary(tx, NOV)).toEqual({
       totalIncome: 60000,
       totalExpenses: 19500,
+      totalCommitments: 0,
       totalSavings: 4000,
       netFlow: 36500,
       savingsRate: (4000 / 60000) * 100,
@@ -226,7 +233,85 @@ describe('monthSummary', () => {
     });
   });
 
+  it('keeps commitments out of spending when categories are known (D12)', () => {
+    const kinds = categoryKinds(FIXTURE_CATEGORIES);
+    expect(monthSummary(tx, NOV, { kinds })).toMatchObject({
+      totalExpenses: 4500,
+      totalCommitments: 15000,
+      netFlow: 36500,
+    });
+  });
+
   it('never divides by zero income', () => {
     expect(monthSummary(tx, '2025-01')).toMatchObject({ savingsRate: 0, hasData: false, netFlow: 0 });
+  });
+});
+
+describe('refunds, money moved back from savings, and own savings categories (D12)', () => {
+  const categories = [
+    ...FIXTURE_CATEGORIES,
+    { id: 'sip', name: 'SIP', icon: 'TrendingUp', color: '#2563EB', type: 'savings' as const },
+  ];
+  const kinds = categoryKinds(categories);
+  const extra: MetricTransaction[] = [
+    { type: 'expense', amount: 2500, categoryId: 'sip', date: '2026-11-06' },
+    { type: 'income', amount: 1000, categoryId: 'groceries', date: '2026-11-07' },
+    { type: 'income', amount: 3000, categoryId: 'savings-emergency', date: '2026-11-08' },
+  ];
+  const all = [...tx, ...extra];
+
+  it('classifies an income entry by the kind of its category', () => {
+    expect(isRefund(extra[1], kinds)).toBe(true);
+    expect(isIncome(extra[1], kinds)).toBe(false);
+    expect(isSavingsWithdrawal(extra[2], kinds)).toBe(true);
+    expect(isIncome(extra[2], kinds)).toBe(false);
+    expect(isSavingsContribution(extra[0], kinds)).toBe(true);
+    expect(isConsumptionExpense(extra[0], kinds)).toBe(false);
+  });
+
+  it('keeps refunds and withdrawals out of income and nets them in spending and savings', () => {
+    expect(totalIncome(all, NOV, { kinds })).toBe(60000);
+    expect(totalConsumption(all, NOV, { kinds })).toBe(19500 - 1000);
+    expect(categorySpent(all, 'groceries', NOV, { kinds })).toBe(3000 + 1000 + 500 - 1000);
+    expect(totalSavingsContributions(all, NOV, { kinds })).toBe(4000 + 2500 - 3000);
+    expect(monthlyNet(all, NOV, { kinds })).toBe(60000 - 18500 - 3500);
+  });
+
+  it('adds refunds back to lifetime balance and leaves withdrawals out of it', () => {
+    const before = lifetimeBalance(tx, FIXTURE_TODAY, { kinds });
+    expect(lifetimeBalance(all, FIXTURE_TODAY, { kinds })).toBe(before + 1000);
+  });
+
+  it('moves withdrawals from savings back to the expected bank balance', () => {
+    const savedBefore = savingsBalanceThroughEndOf(tx, NOV, { kinds });
+    expect(savingsBalanceThroughEndOf(all, NOV, { kinds })).toBe(savedBefore + 2500 - 3000);
+    const bankBefore = expectedBankBalanceAtEndOf(tx, NOV, { kinds });
+    expect(expectedBankBalanceAtEndOf(all, NOV, { kinds })).toBe(bankBefore + 1000 - 2500 + 3000);
+  });
+
+  it('without kinds only the reserved savings categories count as savings', () => {
+    expect(isSavingsContribution(extra[0])).toBe(false);
+    expect(isIncome(extra[1])).toBe(true);
+  });
+});
+
+describe('card bill matching (D12)', () => {
+  const entries = [
+    { id: 'old', type: 'expense' as const, amount: 900, categoryId: 'groceries', date: '2026-08-01' },
+    { id: 'cash', type: 'expense' as const, amount: 400, categoryId: 'groceries', date: '2026-11-10' },
+    { id: 'card', type: 'expense' as const, amount: 300, categoryId: 'groceries', date: '2026-11-11', paymentMethod: 'credit-card' },
+    { id: 'save', type: 'expense' as const, amount: 700, categoryId: 'savings-goal', date: '2026-11-12' },
+    { id: 'bill', type: 'expense' as const, amount: 100, categoryId: 'other', date: '2026-11-13', paymentMethod: 'credit-card-payment' },
+    { id: 'later', type: 'expense' as const, amount: 200, categoryId: 'groceries', date: '2026-11-20' },
+    { id: 'gap', type: 'expense' as const, amount: 50, categoryId: '_adjustment-missed-spend', date: '2026-11-14' },
+  ];
+
+  it('offers recent spending not yet on the card, dated on or before the payment', () => {
+    expect(cardMatchCandidates(entries, '2026-11-15').map(t => t.id)).toEqual(['cash']);
+  });
+
+  it('rounds money to whole paise', () => {
+    expect(roundMoney(372180.52999999985)).toBe(372180.53);
+    expect(roundMoney(0.1 + 0.2)).toBe(0.3);
   });
 });

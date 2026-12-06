@@ -127,14 +127,14 @@ test('[BUD-003] Budgets and Analysis show the same budget summary', async ({ pag
   });
 
   await page.goto('/budgets');
-  await expect(page.getByTestId('budget-summary-dayToDay-status')).toHaveText('₹1,000 over');
-  await expect(page.getByTestId('budget-summary-dayToDay-unbudgeted')).toContainText('₹800');
+  await expect(page.getByTestId('budget-summary-needs-status')).toHaveText('₹1,000 over');
+  await expect(page.getByTestId('budget-summary-wants-unbudgeted')).toContainText('₹800');
   await expect(page.getByTestId('budget-summary-total')).toHaveText('₹6,800');
 
   await page.goto('/analysis');
   const health = page.getByTestId('monthly-budget-health');
-  await expect(health.getByTestId('budget-summary-dayToDay-status')).toHaveText('₹1,000 over');
-  await expect(health.getByTestId('budget-summary-dayToDay-unbudgeted')).toContainText('₹800');
+  await expect(health.getByTestId('budget-summary-needs-status')).toHaveText('₹1,000 over');
+  await expect(health.getByTestId('budget-summary-wants-unbudgeted')).toContainText('₹800');
   await expect(health.getByTestId('budget-summary-total')).toHaveText('₹6,800');
 });
 

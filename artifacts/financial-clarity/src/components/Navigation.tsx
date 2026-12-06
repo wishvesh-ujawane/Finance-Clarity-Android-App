@@ -17,7 +17,7 @@ export function Navigation() {
   const { getTotalIncome, getTotalExpenses, getNetBalanceToDate } = useFinance();
 
   // Keep sidebar language aligned with the Dashboard hero — the big number is
-  // lifetime pocket cash (month-agnostic), and the Income/Expenses tiles below
+  // lifetime pocket cash (month-agnostic), and the Income/Spending tiles below
   // are the current-month figures.
   const balance = getNetBalanceToDate();
   const income = getTotalIncome();
@@ -78,7 +78,7 @@ export function Navigation() {
                 <p className="amount text-xs font-semibold text-income-on-hero">{formatAmount(income)}</p>
               </div>
               <div className="flex-1">
-                <p className="text-[11px] text-hero-foreground/60">Expenses (this month)</p>
+                <p className="text-[11px] text-hero-foreground/60">Spending (this month)</p>
                 <p className="amount text-xs font-semibold text-spending-on-hero">{formatAmount(expenses)}</p>
               </div>
             </div>

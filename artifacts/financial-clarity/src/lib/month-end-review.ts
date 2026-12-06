@@ -10,7 +10,15 @@
 import { Transaction, Category } from '@/lib/types';
 import { addMonths, currentMonth } from '@/lib/finance-utils';
 import { monthReviewKey } from '@/lib/storage/keys';
-import { isConsumptionExpense, isSavingsCategory, isSavingsContribution } from '@/lib/domain/finance-metrics';
+import {
+  categoryKinds,
+  consumptionAmount,
+  isConsumptionExpense,
+  isIncome,
+  RESERVED_KINDS,
+  savingsAmount,
+  type CategoryKinds,
+} from '@/lib/domain/finance-metrics';
 
 const MAX_LOOKBACK_MONTHS = 12;
 
@@ -132,7 +140,9 @@ export interface TopCategoryRow {
 export interface ReviewSnapshot {
   month: string;
   income: number;
+  /** Spending: needs and wants, net of refunds (commitments are separate). */
   expenses: number;
+  commitments: number;
   savingsEmergency: number;
   savingsGoal: number;
   savingsTotal: number;
@@ -146,7 +156,7 @@ export interface ReviewSnapshot {
 
 /**
  * Build the analysis snapshot for a given month. All money math flows
- * through pure sums so the caller can pass transactions from any source.
+ * through the PRD §6 classification so the numbers match the Dashboard.
  */
 export function computeReviewSnapshot(
   month: string,
@@ -158,41 +168,48 @@ export function computeReviewSnapshot(
   const prevTxns = transactions.filter(t => t.date.startsWith(prevMonth));
 
   const catById = new Map(categories.map(c => [c.id, c] as const));
+  const kinds = categoryKinds(categories);
 
   let income = 0;
   let expenses = 0;
+  let commitments = 0;
   let savingsEmergency = 0;
   let savingsGoal = 0;
+  let savingsOther = 0;
   const bySpend: Record<string, number> = {};
 
   for (const t of monthTxns) {
     if (t.savingsCorrection) continue;
-    if (t.type === 'income') {
+    if (isIncome(t, kinds)) {
       income += t.amount;
       continue;
     }
-    // expense typed
-    if (t.categoryId === 'savings-emergency') {
-      savingsEmergency += t.amount;
-      continue;
-    }
-    if (t.categoryId === 'savings-goal') {
-      savingsGoal += t.amount;
+    const saved = savingsAmount(t, kinds);
+    if (saved !== 0) {
+      if (t.categoryId === 'savings-emergency') savingsEmergency += saved;
+      else if (t.categoryId === 'savings-goal') savingsGoal += saved;
+      else savingsOther += saved;
       continue;
     }
     // Card bill payments are transfers, not spending (PRD §6; owner decision D8).
-    if (!isConsumptionExpense(t)) continue;
-    expenses += t.amount;
-    bySpend[t.categoryId] = (bySpend[t.categoryId] || 0) + t.amount;
+    const spent = consumptionAmount(t, kinds);
+    if (spent === 0) continue;
+    if (kinds.commitments.has(t.categoryId)) {
+      commitments += spent;
+      continue;
+    }
+    expenses += spent;
+    bySpend[t.categoryId] = (bySpend[t.categoryId] || 0) + spent;
   }
 
   let prevExpenses = 0;
   for (const t of prevTxns) {
-    if (isConsumptionExpense(t)) prevExpenses += t.amount;
+    if (!kinds.commitments.has(t.categoryId)) prevExpenses += consumptionAmount(t, kinds);
   }
 
-  const totalSpendForPct = Object.values(bySpend).reduce((s, v) => s + v, 0);
+  const totalSpendForPct = Object.values(bySpend).reduce((s, v) => s + Math.max(0, v), 0);
   const topCategories: TopCategoryRow[] = Object.entries(bySpend)
+    .filter(([, amount]) => amount > 0)
     .sort((a, b) => b[1] - a[1])
     .slice(0, TOP_CATEGORY_ROWS)
     .map(([categoryId, amount]) => {
@@ -208,11 +225,8 @@ export function computeReviewSnapshot(
     });
 
   const impulseExpenses: ImpulseRow[] = monthTxns
-    .filter(t => isConsumptionExpense(t))
-    .filter(t => {
-      const cat = catById.get(t.categoryId);
-      return cat?.type !== 'commitment';
-    })
+    .filter(t => isConsumptionExpense(t, kinds))
+    .filter(t => !kinds.commitments.has(t.categoryId))
     .filter(t => t.amount >= IMPULSE_MIN_AMOUNT)
     .sort((a, b) => b.amount - a.amount)
     .slice(0, IMPULSE_MAX_ROWS)
@@ -230,8 +244,8 @@ export function computeReviewSnapshot(
       };
     });
 
-  const savingsTotal = savingsEmergency + savingsGoal;
-  const netSaved = income - expenses - savingsTotal;
+  const savingsTotal = savingsEmergency + savingsGoal + savingsOther;
+  const netSaved = income - expenses - commitments - savingsTotal;
   const savingsRatePct = income > 0 ? (savingsTotal / income) * 100 : 0;
 
   let spendMoMChangePct: number | null = null;
@@ -248,6 +262,7 @@ export function computeReviewSnapshot(
     month,
     income,
     expenses,
+    commitments,
     savingsEmergency,
     savingsGoal,
     savingsTotal,
@@ -271,17 +286,18 @@ export function computeReviewSnapshot(
  * — i.e. reviewMonth, reviewMonth-1, reviewMonth-2. Rounded to nearest ₹100.
  * Returns `null` when the category has zero history in those months.
  *
- * Counts what the category's budget counts: savings contributions for a
- * savings category, consumption otherwise (card bill payments excluded).
+ * Counts what the category's budget counts: net savings for a savings
+ * category, consumption net of refunds otherwise (card bill payments excluded).
  */
 export function suggestBudgetForCategory(
   categoryId: string,
   reviewMonth: string,
   transactions: Transaction[],
   window: number = BUDGET_AVG_WINDOW,
+  kinds: CategoryKinds = RESERVED_KINDS,
 ): number | null {
   const nextMonth = addMonths(reviewMonth, 1);
-  const counts = isSavingsCategory(categoryId) ? isSavingsContribution : isConsumptionExpense;
+  const amountOf = kinds.savings.has(categoryId) ? savingsAmount : consumptionAmount;
   let totalSpend = 0;
   let monthsWithHistory = 0;
 
@@ -290,10 +306,11 @@ export function suggestBudgetForCategory(
     let monthSpend = 0;
     let sawAny = false;
     for (const t of transactions) {
-      if (!counts(t)) continue;
       if (t.categoryId !== categoryId) continue;
       if (!t.date.startsWith(m)) continue;
-      monthSpend += t.amount;
+      const amount = amountOf(t, kinds);
+      if (amount === 0) continue;
+      monthSpend += amount;
       sawAny = true;
     }
     if (sawAny) {
@@ -303,6 +320,6 @@ export function suggestBudgetForCategory(
   }
 
   if (monthsWithHistory === 0) return null;
-  const avg = totalSpend / monthsWithHistory;
+  const avg = Math.max(0, totalSpend / monthsWithHistory);
   return Math.round(avg / 100) * 100;
 }

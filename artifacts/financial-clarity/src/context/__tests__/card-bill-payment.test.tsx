@@ -140,3 +140,52 @@ describe('card bill payment from the Dashboard card sheet', () => {
     expect(result.current.getOutstandingCardBalance()).toBe(0);
   });
 });
+
+describe('card bill larger than logged card purchases (D12)', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(2026, 6, 20, 10, 0));
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it('marks ticked entries as card purchases and adds the rest as untracked card spending in one save', () => {
+    const { result } = renderWithCardPurchases();
+    const bankEntry = result.current.transactions.find(t => t.categoryId === 'dining');
+    const spendingBefore = result.current.getTotalExpenses(JULY);
+    let outcome: ReturnType<typeof result.current.recordCardBill> | undefined;
+    act(() => {
+      outcome = result.current.recordCardBill({
+        date: '2026-07-15',
+        amount: 15000,
+        markAsCard: [bankEntry?.id ?? ''],
+        untracked: { categoryId: 'groceries', amount: 5000 },
+      });
+    });
+    expect(outcome).toEqual({ ok: true });
+    expect(result.current.transactions.find(t => t.id === bankEntry?.id)?.paymentMethod).toBe('credit-card');
+    expect(result.current.transactions.find(t => t.note === 'Untracked card spending'))
+      .toMatchObject({ amount: 5000, categoryId: 'groceries', date: '2026-07-15', paymentMethod: 'credit-card' });
+    expect(result.current.getOutstandingCardBalance()).toBe(0);
+    // Ticked entries were already spending; only the untracked part is new.
+    expect(result.current.getTotalExpenses(JULY)).toBe(spendingBefore + 5000);
+  });
+
+  it('refuses a payment still larger than the card amount and saves nothing', () => {
+    const { result } = renderWithCardPurchases();
+    const before = localStorage.getItem(TX_KEY);
+    let outcome: ReturnType<typeof result.current.recordCardBill> | undefined;
+    act(() => { outcome = result.current.recordCardBill({ date: '2026-07-15', amount: 15000 }); });
+    expect(outcome).toMatchObject({ ok: false });
+    act(() => { outcome = result.current.recordCardBill({ date: '2026-07-15', amount: 9000, markAsCard: ['no-such-entry'] }); });
+    expect(outcome).toMatchObject({ ok: false });
+    act(() => {
+      outcome = result.current.recordCardBill({ date: '2026-07-15', amount: 9000, untracked: { categoryId: 'salary', amount: 1000 } });
+    });
+    expect(outcome).toMatchObject({ ok: false });
+    expect(localStorage.getItem(TX_KEY)).toBe(before);
+  });
+});

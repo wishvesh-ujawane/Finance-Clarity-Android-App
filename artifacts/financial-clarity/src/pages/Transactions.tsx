@@ -1,18 +1,26 @@
 import { useState, useMemo, useCallback } from 'react';
 import { motion } from 'framer-motion';
-import { Calendar, Download, FileText, Search, X } from 'lucide-react';
+import { Calendar, CheckSquare, Download, FileText, Search, X } from 'lucide-react';
 import { useFinance } from '@/context/FinanceContext';
 import { useDefaultFabMenu } from '@/hooks/useDefaultFabMenu';
 import { CategoryIcon } from '@/components/CategoryIcon';
+import { RecategorizeSheet } from '@/components/RecategorizeSheet';
 import { cn } from '@/lib/utils';
 import { formatDateLabel, formatAmount, localDateStr } from '@/lib/finance-utils';
 import { buildTransactionsCsv, exportCsvFile } from '@/lib/csv';
 import { isCategoryActive } from '@/lib/category-rules';
-import { isCardBillPayment, sumConsumption, sumIncome } from '@/lib/domain/finance-metrics';
-import type { Transaction } from '@/lib/types';
+import { isCardBillPayment, isRefund, isSavingsWithdrawal, sumConsumption, sumIncome } from '@/lib/domain/finance-metrics';
+import { SYSTEM_ADJUSTMENT_CATEGORY_IDS, type Transaction } from '@/lib/types';
 import { Button } from '@/components/ui/button';
 import { CardPurchaseBadge } from '@/components/card/CardPurchaseBadge';
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog';
+
+const SYSTEM_ID_SET: ReadonlySet<string> = new Set(SYSTEM_ADJUSTMENT_CATEGORY_IDS);
+
+/** Entries that can be moved to another category in bulk. */
+function isMovable(t: Transaction): boolean {
+  return !t.savingsCorrection && !isCardBillPayment(t) && !SYSTEM_ID_SET.has(t.categoryId);
+}
 
 type RangePreset = 'current' | 'last1' | 'last3' | 'custom';
 
@@ -55,7 +63,7 @@ function formatPeriodLabel(preset: RangePreset, from: string, to: string): strin
 }
 
 export default function Transactions() {
-  const { transactions, categories, openEditSheet, deleteTransaction } = useFinance();
+  const { transactions, categories, openEditSheet, deleteTransaction, recategorizeTransactions, categoryKinds: kinds } = useFinance();
 
   useDefaultFabMenu();
 
@@ -72,6 +80,11 @@ export default function Transactions() {
   const [exportError, setExportError] = useState('');
   const [correctionToDelete, setCorrectionToDelete] = useState<Transaction | null>(null);
   const [deleteError, setDeleteError] = useState('');
+  const [selectMode, setSelectMode] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
+  const [recategorizeOpen, setRecategorizeOpen] = useState(false);
+  const [moveMessage, setMoveMessage] = useState('');
+  const [moveError, setMoveError] = useState('');
 
   const { from: effectiveFrom, to: effectiveTo } = useMemo(
     () => getPresetRange(preset, customFrom, customTo),
@@ -113,12 +126,49 @@ export default function Transactions() {
     return Object.keys(map).sort((a, b) => b.localeCompare(a)).map(date => ({ date, txns: map[date] }));
   }, [filtered]);
 
-  // PRD §6: "Spending" is consumption — savings contributions and card bill
-  // payments are listed but not counted.
-  const totalIncome = sumIncome(filtered);
-  const totalSpending = sumConsumption(filtered);
+  // PRD §6, D12: "Spending" is needs + wants — commitments, savings
+  // contributions, and card bill payments are listed but not counted. Refunds
+  // lower it.
+  const totalIncome = sumIncome(filtered, { kinds });
+  const totalSpending = sumConsumption(filtered.filter(t => !kinds.commitments.has(t.categoryId)), { kinds });
 
   const getCategoryById = (id: string) => categoryById.get(id);
+
+  const selected = useMemo(
+    () => transactions.filter(t => selectedIds.has(t.id)),
+    [transactions, selectedIds],
+  );
+  const mixedSelection = selected.some(t => t.type === 'income') && selected.some(t => t.type === 'expense');
+
+  const toggleSelected = (t: Transaction) => {
+    if (!isMovable(t)) return;
+    setSelectedIds(prev => {
+      const next = new Set(prev);
+      if (next.has(t.id)) next.delete(t.id);
+      else next.add(t.id);
+      return next;
+    });
+    setMoveMessage('');
+    setMoveError('');
+  };
+
+  const exitSelectMode = () => {
+    setSelectMode(false);
+    setSelectedIds(new Set());
+    setMoveError('');
+  };
+
+  const moveSelected = (categoryId: string) => {
+    const result = recategorizeTransactions([...selectedIds], categoryId);
+    setRecategorizeOpen(false);
+    if (!result.ok) {
+      setMoveError(result.message);
+      return;
+    }
+    const name = categoryById.get(categoryId)?.name ?? 'the category';
+    setMoveMessage(`Moved ${selectedIds.size} ${selectedIds.size === 1 ? 'entry' : 'entries'} to ${name}.`);
+    exitSelectMode();
+  };
 
   const downloadCSV = useCallback(async () => {
     setExportError('');
@@ -146,7 +196,7 @@ export default function Transactions() {
   };
 
   return (
-    <div className="p-4 md:p-6 pb-40 md:pb-8">
+    <div className={cn('p-4 md:p-6', selectMode ? 'pb-72 md:pb-40' : 'pb-40 md:pb-8')}>
       <AlertDialog open={correctionToDelete !== null} onOpenChange={open => { if (!open) { setCorrectionToDelete(null); setDeleteError(''); } }}>
         <AlertDialogContent>
           <AlertDialogHeader>
@@ -163,12 +213,25 @@ export default function Transactions() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-      <div className="flex items-start justify-between mb-6">
+      <div className="flex flex-wrap items-start justify-between gap-3 mb-6">
         <div>
           <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">History</p>
           <h1 className="text-2xl font-bold text-foreground" style={{ fontFamily: 'var(--font-display)' }}>Transactions</h1>
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            data-testid="select-transactions"
+            onClick={() => (selectMode ? exitSelectMode() : setSelectMode(true))}
+            aria-pressed={selectMode}
+            className={cn(
+              'tap-target flex min-h-10 items-center gap-2 px-3 rounded-xl border text-sm font-semibold',
+              selectMode ? 'bg-accent text-accent-foreground border-accent' : 'bg-card border-border text-foreground hover:bg-muted/60',
+            )}
+          >
+            <CheckSquare size={14} />
+            {selectMode ? 'Done' : 'Select'}
+          </button>
           <button
             data-testid="download-csv"
             onClick={downloadCSV}
@@ -181,6 +244,12 @@ export default function Transactions() {
         </div>
       </div>
       {exportError && <p className="text-xs font-medium text-destructive mb-3">{exportError}</p>}
+      {moveMessage && <p className="text-xs font-medium text-success mb-3" role="status" data-testid="move-message">{moveMessage}</p>}
+      {selectMode && (
+        <p className="text-xs text-muted-foreground mb-3" data-testid="select-hint">
+          Tap entries to select them, then choose a new category. Card bill payments and review entries can&rsquo;t be moved.
+        </p>
+      )}
 
       {/* Search */}
       <div className="relative mb-4">
@@ -320,8 +389,8 @@ export default function Transactions() {
       ) : (
         <div className="space-y-5">
           {grouped.map(({ date, txns }, gi) => {
-            const dayIncome = sumIncome(txns);
-            const dayExpense = sumConsumption(txns);
+            const dayIncome = sumIncome(txns, { kinds });
+            const dayExpense = sumConsumption(txns, { kinds });
 
             return (
               <motion.div
@@ -344,21 +413,46 @@ export default function Transactions() {
                 <div className="bg-card border border-border rounded-2xl overflow-hidden divide-y divide-border">
                   {txns.map(t => {
                     const cat = getCategoryById(t.categoryId);
+                    const movable = isMovable(t);
+                    const isSelected = selectedIds.has(t.id);
+                    const interactive = selectMode ? movable : !t.savingsCorrection;
+                    const activate = () => {
+                      if (selectMode) toggleSelected(t);
+                      else if (!t.savingsCorrection) openEditSheet(t);
+                    };
                     return (
                       <div
                         key={t.id}
-                        role={t.savingsCorrection ? undefined : 'button'}
-                        tabIndex={t.savingsCorrection ? undefined : 0}
-                        onClick={() => { if (!t.savingsCorrection) openEditSheet(t); }}
+                        role={interactive ? (selectMode ? 'checkbox' : 'button') : undefined}
+                        aria-checked={selectMode && movable ? isSelected : undefined}
+                        tabIndex={interactive ? 0 : undefined}
+                        onClick={activate}
                         onKeyDown={e => {
-                          if (!t.savingsCorrection && (e.key === 'Enter' || e.key === ' ')) {
+                          if (interactive && (e.key === 'Enter' || e.key === ' ')) {
                             e.preventDefault();
-                            openEditSheet(t);
+                            activate();
                           }
                         }}
-                        className={cn('group flex items-center gap-3 px-4 py-3', !t.savingsCorrection && 'hover:bg-muted/40 transition-colors cursor-pointer')}
+                        className={cn(
+                          'group flex items-center gap-3 px-4 py-3',
+                          interactive && 'hover:bg-muted/40 transition-colors cursor-pointer',
+                          isSelected && 'bg-accent/10',
+                          selectMode && !movable && 'opacity-50',
+                        )}
                         data-testid={`txn-${t.id}`}
                       >
+                        {selectMode && (
+                          <input
+                            type="checkbox"
+                            tabIndex={-1}
+                            aria-hidden="true"
+                            readOnly
+                            checked={isSelected}
+                            disabled={!movable}
+                            className="h-5 w-5 flex-shrink-0 accent-accent pointer-events-none"
+                            data-testid={`select-${t.id}`}
+                          />
+                        )}
                         <div
                           className="w-9 h-9 rounded-full flex items-center justify-center flex-shrink-0"
                           style={{ backgroundColor: (cat?.color || '#6366F1') + '22' }}
@@ -376,10 +470,12 @@ export default function Transactions() {
                           {t.note && <p className="text-xs text-muted-foreground truncate">{t.note}</p>}
                         </div>
                         <div className="flex items-center gap-2 flex-shrink-0">
-                          <span className={cn('flex-shrink-0 whitespace-nowrap amount text-sm font-bold', t.type === 'income' ? 'text-income' : isCardBillPayment(t) ? 'text-foreground' : cat?.type === 'savings' ? 'text-savings' : 'text-spending')}>
+                          <span className={cn('flex-shrink-0 whitespace-nowrap amount text-sm font-bold', isSavingsWithdrawal(t, kinds) ? 'text-savings' : t.type === 'income' ? 'text-income' : isCardBillPayment(t) ? 'text-foreground' : cat?.type === 'savings' ? 'text-savings' : 'text-spending')}>
                             {t.type === 'income' ? '+' : isCardBillPayment(t) ? '' : '-'}{formatAmount(t.amount)}
+                            {isRefund(t, kinds) && <span className="text-[11px] font-medium"> refund</span>}
+                            {isSavingsWithdrawal(t, kinds) && <span className="text-[11px] font-medium"> from savings</span>}
                           </span>
-                          {t.savingsCorrection && (
+                          {t.savingsCorrection && !selectMode && (
                             <Button variant="ghost" size="sm" onClick={() => { setDeleteError(''); setCorrectionToDelete(t); }}
                               aria-label="Remove savings correction" data-testid={`delete-savings-correction-${t.id}`}>
                               Remove
@@ -395,6 +491,40 @@ export default function Transactions() {
           })}
         </div>
       )}
+
+      {selectMode && (
+        <div
+          className="fixed inset-x-0 z-40 mx-auto w-full max-w-[560px] px-4"
+          style={{ bottom: 'calc(10rem + env(safe-area-inset-bottom))' }}
+          data-testid="select-bar"
+        >
+          <div className="flex items-center justify-between gap-3 rounded-2xl border border-border bg-card p-3 shadow-lg">
+            <span className="text-sm font-semibold text-foreground" data-testid="select-count">
+              {selectedIds.size} selected
+            </span>
+            <Button
+              type="button"
+              onClick={() => setRecategorizeOpen(true)}
+              disabled={selectedIds.size === 0 || mixedSelection}
+              data-testid="change-category"
+            >
+              Change category
+            </Button>
+          </div>
+          {mixedSelection && (
+            <p className="mt-1 rounded-lg bg-card px-3 py-1 text-xs text-muted-foreground" role="status">
+              Select only money out or only money in to move them together.
+            </p>
+          )}
+          {moveError && <p className="mt-1 rounded-lg bg-card px-3 py-1 text-xs font-medium text-destructive" role="alert" data-testid="move-error">{moveError}</p>}
+        </div>
+      )}
+      <RecategorizeSheet
+        open={recategorizeOpen}
+        onOpenChange={setRecategorizeOpen}
+        selected={selected}
+        onPick={moveSelected}
+      />
     </div>
   );
 }
