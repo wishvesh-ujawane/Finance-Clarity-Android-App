@@ -435,6 +435,28 @@ export function consumptionBetween(
   return sumBy(transactions, tx => (tx.date >= startDate && tx.date <= endDate ? consumptionAmount(tx, kinds) : 0));
 }
 
+/** A savings target as a yearly amount: the annual target, else 12 × the monthly one. */
+export function annualSavingsTarget(target: { monthly: number; annual: number }): number {
+  return target.annual > 0 ? target.annual : target.monthly * 12;
+}
+
+/**
+ * Savings contributions to one savings category dated from `startDate` to
+ * `endDate` inclusive, net of money moved back from it. Corrections are not
+ * contributions.
+ */
+export function savingsContributionsBetween(
+  transactions: readonly MetricTransaction[],
+  categoryId: string,
+  startDate: string,
+  endDate: string,
+  opts?: MetricOptions,
+): number {
+  const kinds = kindsOf(opts);
+  return sumBy(transactions, tx =>
+    (tx.categoryId === categoryId && tx.date >= startDate && tx.date <= endDate ? savingsAmount(tx, kinds) : 0));
+}
+
 /**
  * Per-month summary for screen-level totals.
  * - totalExpenses is spending: consumption outside commitment categories.

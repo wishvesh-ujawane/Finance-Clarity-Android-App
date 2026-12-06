@@ -212,7 +212,7 @@ Base unit 4 px. Use only these steps: **4, 8, 12, 16, 20, 24, 32, 48**.
 - **Mobile (default):** single column, full-bleed cards inside page padding.
 - **≥ 768 px:** fixed 256 px navy sidebar, content column to the right. Content **should** cap at 960 px wide and stay left-aligned to the sidebar.
 - Stat tiles use a 2-column grid with a 12 px gap. Category pickers use a 3-column grid with an 8 px gap. The calculator keypad uses a 5-column grid with a 6 px gap.
-- Horizontal scrolling is allowed only for chip strips (budget alerts, filters). It must show a partial next chip as an affordance and hide the scrollbar.
+- Horizontal scrolling is allowed only for chip strips (filters) and the Dashboard **Needs attention** card strip (§5.25). It must show a partial next chip or card as an affordance and hide the scrollbar.
 
 ### 4.3 Shape
 
@@ -305,11 +305,13 @@ One component, used everywhere a screen is scoped to a month (Dashboard, Transac
 
 ### 5.5 Balance hero
 
-Order, top to bottom: eyebrow "Lifetime balance" → hero amount → optional "On your card" chip → one-line daily context ("Spent ₹X today · avg ₹Y/day") → divider → 2×2 stat tiles (Income, Expenses, Carry-forward, {Month} balance).
+Order, top to bottom: eyebrow "Lifetime balance" and hero amount, with the optional "On your card" chip in the top-right corner (below 400 px wide the chip shows only the card icon and amount; its accessible name still says "on your card"; it wraps below the amount only if a very long balance leaves no room) → pace strip → divider → 2×2 stat tiles (Income, Spending, Carry-forward, {Month} balance).
+
+- **Pace strip** (2026-12-06, Dashboard redesign): a `hero-foreground` 10% band, radius 12, with "Spent ₹X today" and "Avg ₹Y/day · N days left" ("last day" on the final day). Months other than the current one show only the average over the whole month.
 
 - The "On your card" chip (approved 2026-11-14, D11) appears once any card purchase or bill payment exists, including at ₹0. It is a button with a trailing chevron and a 48 px hit area; it opens the **card sheet** (§5.14 bottom sheet): "Still to pay" amount, a "Record a bill payment" form (amount with a "Paid in full" shortcut, date paid defaulting to today and not in the future, inline errors, busy state, status line after saving), and a "Card entries" list (newest 50; tap to edit). Empty state: "No card purchases yet…". Built from Sheet, Input, Button, and list rows; no new tokens.
 
-- Stat tiles: micro label with a direction icon, then amount in the amount style using on-dark money colors.
+- Stat tiles: each sits in a `hero-foreground` 5% box (radius 12); micro label with a direction icon, then amount in the amount style using on-dark money colors. Amounts are not truncated.
 - A negative {Month} balance gets a subtle red-tint tile background in addition to its color and minus sign.
 - Text on navy uses at least 60% white opacity. 40–50% is too faint.
 
@@ -322,7 +324,7 @@ Label (micro or caption, muted) above the value (amount style). Optional directi
 - 36 px category circle (category icon on its tint) → primary text (category name, body-strong) with optional secondary text (note, caption, single line) → amount (right-aligned, never truncated).
 - Income rows may carry a 3 px income-color left rule. This is the only row-level color accent.
 - Whole row is the tap target (opens the edit sheet). Minimum height 48 px.
-- Rows are grouped under date headers (caption style, muted, 600 weight).
+- Rows are grouped under date headers (caption style, muted, 600 weight). Exception: Dashboard **Recent activity** (§5.25) is a short flat list of five rows, so each row shows the date in its secondary text ("note · 10 Nov") instead.
 - Inactive categories in history show their name normally plus an "Inactive" micro badge.
 - Card purchases show a "Card" badge after the category name. Card bill payments show the label "Card payment" and the amount in `foreground` without a sign (§2.2).
 
@@ -455,6 +457,7 @@ Inline inside the card or list it replaces. No illustration.
 - **Added 2026-12-06** (`components/BudgetPlanPanel.tsx`, D12). Rationale: Budgets and the month-end Plan ahead step both plan a month from take-home pay; one component keeps the numbers and wording identical.
 - A card with: title "Plan {Month} from your take-home"; an allocation strip (hero colors) showing "Not yet budgeted · ₹X of ₹Y take-home" or "Budgeted ₹X more than your take-home", a stacked bar by group (commitments `accent`, savings `savings`, needs `warning-fill`, wants `spending`), and a text legend with each group's amount (meaning never by color alone); the take-home input with **Save**; preset chips as a two-column radio grid (label plus "Save N% · needs N%"), from most saving to most spending; a preview of commitments, savings, needs, and wants with a one-line explanation; a shortfall alert when commitments exceed take-home; a hint when a group has no categories; and a full-width **Set budgets with {preset}** button that opens a confirmation listing new and replaced limits (§5.15, §7.5).
 - No new tokens.
+- **Folded state (2026-12-06, owner request):** once the month has any budget limit, the whole card folds to one row: a wallet icon, "Budgets set with {preset}" (or "Budgets set for {Month}" when no preset was used), the success message after applying, and a secondary **Change plan** button that opens the full planner. Applying a plan folds it again. Changing month resets the fold.
 
 ### 5.23 Today card
 
@@ -467,6 +470,14 @@ Inline inside the card or list it replaces. No illustration.
 - **Added 2026-12-06** (D12). In the card sheet, when a bill is larger than the logged card amount, a `warning-tint` box explains the gap and lists recent entries as 48 px checkbox rows (note or category, date, category, amount), then "Ticked ₹X · still unmatched ₹Y" and, for any rest, a category select for "untracked card spending". The **Record payment** button saves everything at once.
 - Transactions has a **Select** toggle; rows become checkbox rows (`role="checkbox"`), rows that can't move are dimmed, and a bar above the bottom navigation shows "N selected" and **Change category**, which opens a sheet grouped by Needs / Wants / Commitments / Savings (money out) or Income / Refund to / From savings (money in).
 - No new tokens.
+
+### 5.25 Dashboard sections
+
+- **Added 2026-12-06** (`components/dashboard/`, owner request to adopt a new Dashboard layout in the Fiscal Focus style). Rationale: the old chip strip, bar rows, and date-grouped list made the Dashboard long and hid upcoming bills and savings progress on other screens. Each section is presentational; `pages/Dashboard.tsx` computes its data from `useFinance()` and the shared domain helpers. No new tokens.
+- **Needs attention strip** (`NeedsAttentionStrip`): heading plus a horizontal strip (§4.2) of 224 px Standard cards (radius 16, padding 12). Each card is a button: status pill (§5.10 status chip: icon + words) with a trailing chevron, then a title (category or rule name, truncated) and one detail line. Budget cards appear above 75% of the limit (spending: "N% used" / "Over budget" with "Spent ₹X · over by ₹Y"; commitment and savings: "N% paid/funded" or "Paid"/"Funded", never an error). Upcoming cards show the next two recurring payments due after today ("Due tomorrow" / "Due 5 Dec", "₹X in N days"). Hidden when empty.
+- **Outflow ring** (`OutflowDonutCard`): "Where did your money go?" with "{Month} outflow" caption and, when needs or wants budgets exist, a "N% of spending budget" badge (status tint at 75% and 100%). A 112 px SVG ring (14 px stroke on a `muted` track; needs `warning-fill`, wants `spending`, commitments `accent`, savings `savings`, matching §5.22) with "Outflow ₹X" in the centre, decorative only (`aria-hidden`). The legend rows carry the meaning (§5.20): dot, name, "N% share", amount; each is a 48 px button. Below 360 px the ring sits above the legend. Then total outflow and card bills paid.
+- **Spending budget tile** (`SpendingBudgetTile`) and **Savings targets tile** (`SavingsTargetTile`): two tappable Standard tiles side by side from 360 px (stacked below), each with a label and chevron (§5.6). Spending: needs + wants spent in budgeted categories, "₹X left of ₹Y" or "₹X over ₹Y", a §5.9 bar (accent, amber at 75%, destructive when over), and "+ ₹N without a budget". Savings: one row per target (name, "N%" or "Target met", `savings` bar turning `success-fill` at 100%, "₹A of ₹B"), then "Saved Jan–Nov 2026". Empty states: "No spending budget for {Month}" / "No savings target yet" with an accent action label.
+- **Recent activity** (`RecentActivityCard`): title, "N transactions in {Month}", a "Latest 5" badge (§5.10), five §5.7 rows without date headers, and "View all N transactions".
 
 ---
 
@@ -499,7 +510,7 @@ Same five items, same order and icons, 48 px rows, active = accent fill with whi
 
 - Settings sub-pages are one level deep with a header back button. **Exception (owner request, 2026-11-14):** Security sits under Profile (`/settings` → `/settings/profile` → `/settings/security`), and its back button returns to Profile.
 - **Android back** closes the topmost layer first, in order: FAB menu → dialog → sheet → sub-page → top-level tab returns to Dashboard → exit app.
-- Cross-links (Dashboard alert chip → Budgets with that category highlighted; Budget row → filtered Transactions; Dashboard bucket row → Analysis) land with the target item scrolled into view and briefly highlighted (accent tint, fades over 1.5 s).
+- Cross-links (Dashboard attention card → Budgets with that category highlighted; Budget row → filtered Transactions; Dashboard bucket row → Analysis) land with the target item scrolled into view and briefly highlighted (accent tint, fades over 1.5 s).
 
 ### 6.5 Overlays at launch
 
@@ -718,10 +729,13 @@ Each screen follows the shell, header, and spacing rules above. Listed in top-to
 1. Banners (month-end review, Drive connection): max one visible at a time, dismissible.
 2. Header: "Overview" eyebrow, "Dashboard" title, period selector.
 3. Today card (§5.23), current month only.
-4. Balance hero (§5.5). Stats: Income, **Spending** (needs + wants), Carry-forward, {Month} balance.
-5. Budget alert chip strip (only when an alert exists).
-6. "Where did your money go?": needs / wants / commitments / savings rows with progress bars and total outflow, then "Card bills paid (already counted when you spent)" when any. Rows link to detail.
-7. Recent transactions for the month, grouped by date, with "View all N transactions". Refunds and money from savings show a "refund" or "from savings" suffix.
+4. Balance hero (§5.5). Pace strip, then stats: Income, **Spending** (needs + wants), Carry-forward, {Month} balance.
+5. Needs attention (§5.25), only when a budget is above 75% or a recurring payment is coming up this month.
+6. "Where did your money go?" (§5.25): ring and legend for needs / wants / commitments / savings with shares and total outflow, then "Card bills paid (already counted when you spent)" when any. Rows link to detail.
+7. Spending budget and Savings targets tiles (§5.25).
+8. Recent activity: the month's latest five entries with "note · date", and "View all N transactions". Refunds and money from savings show a "refund" or "from savings" suffix.
+
+No header add button: adding stays on the FAB.
 
 FAB: menu mode (Expense, Income, Pay card bill, Budget, Save).
 
@@ -806,7 +820,7 @@ Existing flow (Look back → Card bill → Reconcile → Plan ahead) in a full-h
 
 Reconcile also asks for the combined actual savings and emergency-fund balance at month end, explains the tracked balance and the difference, and excludes separate savings from the expected bank figure. If savings are lower, the user selects spent or lost, or transferred back to bank. Saving records only the difference; a separate bank-gap adjustment requires its own explicit button. The user can save without a bank adjustment. Failed writes leave the inputs in place. A savings correction can be removed from Transactions after a confirmation that explains its effects.
 
-**Plan ahead (D12)** starts with the budget plan panel (§5.22) for the next month: take-home (suggested), presets, and apply. **Finish** is enabled after a preset is applied; **Set each category myself** (or **Review each category**) opens the existing one-category-at-a-time steps, prefilled from any applied plan. The look-back strip shows Income, Spent (needs + wants), Commitments, and Saved. Settings → Monthly review opens the same flow for any recent month.
+**Plan ahead (D12)** starts with the budget plan panel (§5.22) for the next month: take-home (suggested), presets, and apply. The review footer's **Finish** closes the review at any time; **Set each category myself** (or **Review each category** after a preset is applied) opens the existing one-category-at-a-time steps, prefilled from any applied plan. The look-back strip shows Income, Spent (needs + wants), Commitments, and Saved. Settings → Monthly review opens the same flow for any recent month.
 
 ### 13.15 Not found
 

@@ -4,7 +4,7 @@
  * occurrences are due and where each rule's forward-only cursor moves.
  */
 import type { RecurringExpense, Transaction } from '@/lib/types';
-import { addMonths, lastDateOfMonth, monthOf } from './periods';
+import { addMonths, daysBetween, lastDateOfMonth, monthOf } from './periods';
 
 /** The rule's day in `month`, clamped to the month's last day (31 → 30, 28, or 29). */
 export function getRecurringOccurrenceDate(month: string, dayOfMonth: number): string {
@@ -30,6 +30,38 @@ export function getLastDueMonthBeforeDate(rule: RecurringExpense, date: string):
     month = addMonths(month, 1);
   }
   return lastResolved;
+}
+
+export interface UpcomingOccurrence {
+  rule: RecurringExpense;
+  /** Next occurrence on or after today (`YYYY-MM-DD`), clamped to short months. */
+  date: string;
+  /** Calendar days from today; 0 means due today. */
+  dueInDays: number;
+}
+
+/**
+ * Next occurrence of each active rule on or after `today`, soonest first
+ * (larger amounts first on the same day). A rule that starts in a later month
+ * is due in its start month.
+ */
+export function upcomingRecurring(
+  rules: readonly RecurringExpense[],
+  today: string,
+  limit = Infinity,
+): UpcomingOccurrence[] {
+  const thisMonth = monthOf(today);
+  const upcoming: UpcomingOccurrence[] = [];
+  for (const rule of rules) {
+    if (!rule.active) continue;
+    const month = rule.startMonth && rule.startMonth > thisMonth ? rule.startMonth : thisMonth;
+    let date = getRecurringOccurrenceDate(month, rule.dayOfMonth);
+    if (date < today) date = getRecurringOccurrenceDate(addMonths(month, 1), rule.dayOfMonth);
+    upcoming.push({ rule, date, dueInDays: daysBetween(today, date) });
+  }
+  return upcoming
+    .sort((a, b) => a.dueInDays - b.dueInDays || b.rule.amount - a.rule.amount)
+    .slice(0, limit);
 }
 
 export type GeneratedOccurrence = Omit<Transaction, 'id'> & { recurringRuleId: string; recurringMonth: string };

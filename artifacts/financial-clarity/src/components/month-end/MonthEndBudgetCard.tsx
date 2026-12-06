@@ -125,18 +125,15 @@ export function MonthEndBudgetCard({ reviewMonth, onFinished }: Props) {
         <div className="flex-1 overflow-y-auto pb-2">
           <BudgetPlanPanel month={nextMonth} onApplied={() => setPlanApplied(true)} />
         </div>
-        <div className="flex flex-wrap items-center justify-end gap-2 pt-3">
-          {total > 0 && (
+        {/* The review footer's Finish closes the review; this row only offers the per-category steps. */}
+        {total > 0 && (
+          <div className="flex flex-wrap items-center justify-end gap-2 pt-3">
             <Button variant="secondary" size="sm" onClick={startCategories} data-testid="month-end-set-each">
               {planApplied ? 'Review each category' : 'Set each category myself'}
               <ArrowRight className="h-4 w-4" />
             </Button>
-          )}
-          <Button size="sm" onClick={onFinished} disabled={!planApplied} data-testid="month-end-plan-finish">
-            <Check className="h-4 w-4" />
-            Finish
-          </Button>
-        </div>
+          </div>
+        )}
       </div>
     );
   }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { RecurringExpense, Transaction } from '@/lib/types';
-import { getLastDueMonthBeforeDate, getRecurringOccurrenceDate, planRecurringGeneration } from '../recurring';
+import { getLastDueMonthBeforeDate, getRecurringOccurrenceDate, planRecurringGeneration, upcomingRecurring } from '../recurring';
 
 function rule(overrides: Partial<RecurringExpense> = {}): RecurringExpense {
   return {
@@ -106,5 +106,32 @@ describe('resuming a paused rule', () => {
     expect(getLastDueMonthBeforeDate(paused, '2026-11-11')).toBe('2026-11');
     const resumed = { ...paused, active: true, lastGeneratedMonth: getLastDueMonthBeforeDate(paused, '2026-11-10') };
     expect(planRecurringGeneration([resumed], [], '2026-11-10').occurrences.map(o => o.recurringMonth)).toEqual(['2026-11']);
+  });
+});
+
+describe('upcomingRecurring', () => {
+  it('returns the next clamped occurrence on or after today, soonest first', () => {
+    const rules = [
+      rule({ id: 'month-end', dayOfMonth: 31, amount: 500 }),
+      rule({ id: 'early', dayOfMonth: 5, amount: 2000 }),
+      rule({ id: 'today', dayOfMonth: 10, amount: 100 }),
+      rule({ id: 'paused', dayOfMonth: 12, active: false }),
+    ];
+    expect(upcomingRecurring(rules, '2026-02-10').map(u => [u.rule.id, u.date, u.dueInDays])).toEqual([
+      ['today', '2026-02-10', 0],
+      ['month-end', '2026-02-28', 18],
+      ['early', '2026-03-05', 23],
+    ]);
+  });
+
+  it('waits for a later start month and honours the limit', () => {
+    const rules = [rule({ id: 'later', dayOfMonth: 1, startMonth: '2027-01' }), rule({ id: 'soon', dayOfMonth: 20 })];
+    expect(upcomingRecurring(rules, '2026-11-15', 1).map(u => u.rule.id)).toEqual(['soon']);
+    expect(upcomingRecurring(rules, '2026-11-15').find(u => u.rule.id === 'later')).toMatchObject({ date: '2027-01-01', dueInDays: 47 });
+  });
+
+  it('puts the larger amount first on the same day', () => {
+    const rules = [rule({ id: 'small', dayOfMonth: 20, amount: 100 }), rule({ id: 'big', dayOfMonth: 20, amount: 9000 })];
+    expect(upcomingRecurring(rules, '2026-11-15').map(u => u.rule.id)).toEqual(['big', 'small']);
   });
 });

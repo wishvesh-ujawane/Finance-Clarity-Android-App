@@ -6,6 +6,12 @@ Format: `YYYY-MM-DD — <category>/<slug>.md — <one-line summary>`
 
 ---
 
+2026-12-06 — DESIGN §5.22, §13.14 — Budget plan panel folds to one row ("Budgets set with {preset}" + **Change plan**) once the month has any budget limit (owner request). Month-end Plan ahead shows only the footer **Finish** (duplicate removed). Dashboard keeps today's spending at ₹0 or more after refunds (clamp restored after the redesign).
+
+2026-12-06 — AI_PRD.md (new, draft); PRD §13 note, §16 — Owner asked for a separate draft PRD for an optional AI assistant (transactions, budgets, suggestions, monthly review). Pending review; AI stays out of scope and nothing is authorized.
+
+2026-12-06 — features/dashboard.md; PRD FR-04; DESIGN §4.2, §5.5, §5.7, §5.25, §6.4, §13.3; PROGRESS.md — Dashboard redesign in the Fiscal Focus style (owner request; FAB kept, no header add button): pace strip with days left, Needs attention cards (budgets and the next two recurring payments), outflow ring with spending-budget badge, spending budget and calendar-year savings target tiles, flat latest-five Recent activity. New pure helpers `upcomingRecurring`, `savingsContributionsBetween`, `annualSavingsTarget`, `daysBetween`; Analysis → Planning upcoming payments now use `upcomingRecurring` (fixes day-31 dates in short months).
+
 2026-12-06 — decisions/0012-money-groups-take-home-card-matching.md; features/money-groups-and-plans.md; features/budgets.md; PRD FR-02–FR-05, FR-09, FR-11, §6, §15 D12; DESIGN §3.3, §5.22–§5.24, §13.3–§13.9, §13.14; API §5.2, §6.2, §6.3, §6.5; DATABASE §3, §4.1, §4.2, §6.2, §7.3, §10.2, §12.1; ARCHITECTURE §6; testing.md (BUD-003, MF-001–MF-005); PROGRESS.md — Owner decision D12: needs/wants/commitment/savings category kinds and user savings categories; spending = needs + wants; refunds and money from savings are not income; take-home budget plans with preset chips (never carry-forward or savings); card bill matching with checkboxes; global card sheet, Today card, bulk move, redo monthly review; CSV payment method; backup v7; reconciliation amounts rounded to paise.
 
 2026-11-14 — AGENTS.md §13.1, §14; DESIGN §13.16; BUILD_AND_DEPLOY §3; PROGRESS.md; features/changelog.md; testing.md — Owner standing instruction: every user-visible app change adds a What's New line in the same change, without separate approval. Added the missing PR #29 entry (card dues, budget summary, Trends) as a second 2026-11-14 card, and fixed duplicate React keys for same-date entries.

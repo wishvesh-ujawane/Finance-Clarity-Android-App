@@ -118,6 +118,7 @@ Drive backup is recovery, not live synchronization. Analysis is based on recorde
 - **Approved change (owner, 2026-11-14, D11):** The "On your card" chip is tappable. It opens a card sheet with the outstanding card amount, a form to record a card bill payment (amount up to what was unpaid on the payment date and what is unpaid now; date not in the future, default today), and the card purchases and payments behind the amount. Tapping an entry opens it for editing. Bill payments are listed as "Card payment"; ordinary bills (for example recharges) remain normal spending.
 - **Approved change (owner, 2026-12-06, D12):** When a bill payment is larger than the card purchases logged by its date, the card sheet lists recent spending (60 days, not yet on the card) with checkboxes. Ticked entries become card purchases; any amount still unmatched is saved as "Untracked card spending" in a spending category the user picks. Everything is saved together. The card sheet opens from the Dashboard chip, the FAB, the entry sheet, and the Today card.
 - **Approved change (owner, 2026-12-06, D12):** The Dashboard shows **Spending** (needs + wants) instead of Expenses, and "Where did your money go?" lists needs, wants, commitments, and savings, plus card bills paid (not added again). A **Today** card (current month only) shows yesterday's entries with "Add missed", recurring entries added today, the card amount with "Pay bill", and quick actions; "Done for today" folds it until the next day.
+- **Approved change (owner, 2026-12-06, Dashboard redesign):** The Dashboard keeps the Fiscal Focus look and the FAB (no header add button) and adds: a pace strip (today's spending, average per day, days left); **Needs attention** cards for budgets above 75% and the next two recurring payments due after today; a ring chart of the four groups with each share and, when spending budgets exist, the percent of the spending budget used; a spending budget tile; a savings targets tile showing contributions from 1 January of the selected month's year against each yearly target (annual, else 12 × monthly); and the month's latest five entries.
 - Equivalent metrics for the same period must use the approved definitions in Section 6.
 
 ### FR-05: Monthly Budgets
@@ -356,6 +357,8 @@ These are basic quality expectations, not authorization for new infrastructure o
 
 Backlog ideas are not approved requirements.
 
+**Note (2026-12-06):** At the owner's request, a separate draft, [AI_PRD.md](AI_PRD.md), proposes an optional AI assistant. It covers transaction entry and review, budgets, spending suggestions, and monthly review. The draft is **Pending review**. AI assistants stay out of scope, and nothing in the draft is authorized until the owner records a decision in Section 15.
+
 ## 14. Success Criteria and Release Checks
 
 D10 means agreeing on simple ways to decide whether Fiscal Focus is ready. It does not require adding analytics.
@@ -401,5 +404,6 @@ Proposed acceptance checks:
 - [Domain Types](../artifacts/financial-clarity/src/lib/types.ts)
 - [Backup Contract](../artifacts/financial-clarity/src/lib/backup.ts)
 - [Feature Backlog](knowledge-base/requirements/20260705-feature-backlog.md)
+- [AI Assistant PRD (draft, pending review)](AI_PRD.md)
 
 Some existing documentation differs from implementation. Neither this PRD nor the owner's acceptance of current backup behavior is a claim that runtime testing or Google Play compliance verification has already passed.

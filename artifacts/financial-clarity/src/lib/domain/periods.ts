@@ -58,6 +58,13 @@ export function getMonthStatus(month: string, now: Date = new Date()): MonthStat
   return 'current';
 }
 
+/** Calendar days from `fromDate` to `toDate` (`YYYY-MM-DD`); negative when `toDate` is earlier. */
+export function daysBetween(fromDate: string, toDate: string): number {
+  const [fy, fm, fd] = fromDate.split('-').map(Number);
+  const [ty, tm, td] = toDate.split('-').map(Number);
+  return Math.round((Date.UTC(ty, tm - 1, td) - Date.UTC(fy, fm - 1, fd)) / 86400000);
+}
+
 /**
  * Returns the number of whole calendar months between two YYYY-MM-DD dates.
  * Always non-negative; if `to` is before `from`, returns 0.
