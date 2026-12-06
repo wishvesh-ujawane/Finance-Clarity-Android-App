@@ -13,6 +13,8 @@ import { localDateStr, formatAmountExpression } from '@/lib/finance-utils';
 import { formatAmountFull, formatDateLabel } from '@/lib/format';
 import { SYSTEM_ADJUSTMENT_CATEGORY_IDS, type Category, type PaymentMethod } from '@/lib/types';
 import { isCategoryActive, selectableCategories } from '@/lib/category-rules';
+import { bankNameForSender } from '@/lib/domain/sms/banks';
+import { smsToTransaction } from '@/lib/domain/sms/reconcile';
 
 const SYSTEM_ADJUSTMENT_ID_SET: ReadonlySet<string> = new Set(SYSTEM_ADJUSTMENT_CATEGORY_IDS);
 
@@ -120,9 +122,13 @@ export function TransactionSheet() {
     isSheetOpen, closeSheet, categories,
     addTransaction, updateTransaction, deleteTransaction, addCategory,
     editingTransaction, sheetInitialMode, sheetInitialDate, openCardSheet,
+    smsDraft, approveSmsWithEdits,
   } = useFinance();
 
   const isEditing = !!editingTransaction;
+  // An SMS being reviewed opens as a prefilled new entry; saving approves it.
+  const smsEntry = smsDraft ? smsToTransaction(smsDraft, categories) : null;
+  const baseEntry = editingTransaction ?? smsEntry;
 
   const [mode, setMode] = useState<'expense' | 'income' | 'save'>('expense');
   const [incomeKind, setIncomeKind] = useState<IncomeKind>('income');
@@ -186,16 +192,17 @@ export function TransactionSheet() {
   useEffect(() => {
     if (isSheetOpen) {
       submittingRef.current = false;
-      if (editingTransaction) {
-        const category = categories.find(c => c.id === editingTransaction.categoryId);
-        const isSavingsTx = editingTransaction.type === 'expense' && category?.type === 'savings';
-        setMode(isSavingsTx ? 'save' : editingTransaction.type);
-        setIncomeKind(editingTransaction.type === 'income' ? incomeKindOf(category) : 'income');
-        setAmount(String(editingTransaction.amount));
-        setCategoryId(editingTransaction.categoryId);
-        setNote(editingTransaction.note);
-        setDate(editingTransaction.date);
-        setPaymentMethod(editingTransaction.paymentMethod);
+      const prefill = editingTransaction ?? (smsDraft ? smsToTransaction(smsDraft, categories) : null);
+      if (prefill) {
+        const category = categories.find(c => c.id === prefill.categoryId);
+        const isSavingsTx = prefill.type === 'expense' && category?.type === 'savings';
+        setMode(isSavingsTx ? 'save' : prefill.type);
+        setIncomeKind(prefill.type === 'income' ? incomeKindOf(category) : 'income');
+        setAmount(String(prefill.amount));
+        setCategoryId(prefill.categoryId);
+        setNote(prefill.note);
+        setDate(prefill.date);
+        setPaymentMethod(prefill.paymentMethod);
       } else {
         const initial = sheetInitialMode ?? 'expense';
         setMode(initial === 'refund' || initial === 'withdrawal' ? 'income' : initial);
@@ -211,7 +218,7 @@ export function TransactionSheet() {
     }
     // Categories are read when the sheet opens; later edits don't reset the form.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isSheetOpen, editingTransaction, sheetInitialMode, sheetInitialDate]);
+  }, [isSheetOpen, editingTransaction, smsDraft, sheetInitialMode, sheetInitialDate]);
 
   // New entries only offer active categories; an edited entry keeps its own.
   const pickableCategories = selectableCategories(categories, editingTransaction?.categoryId)
@@ -230,9 +237,9 @@ export function TransactionSheet() {
 
   const calculatedAmount = evaluateAmountExpression(amount);
 
-  const isBillPayment = editingTransaction?.paymentMethod === 'credit-card-payment';
+  const isBillPayment = baseEntry?.paymentMethod === 'credit-card-payment';
   const paidWithCard = paymentMethod === 'credit-card';
-  const nonCardPaymentMethod = editingTransaction?.paymentMethod === 'credit-card' ? undefined : editingTransaction?.paymentMethod;
+  const nonCardPaymentMethod = baseEntry?.paymentMethod === 'credit-card' ? undefined : baseEntry?.paymentMethod;
 
   const handleSubmit = useCallback(() => {
     const parsed = evaluateAmountExpression(amount);
@@ -250,13 +257,15 @@ export function TransactionSheet() {
       note, 
       date,
       paymentMethod: storedPaymentMethod || undefined,
-      merchant: isEditing ? editingTransaction?.merchant : undefined,
-      sourceSmsFingerprint: isEditing ? editingTransaction?.sourceSmsFingerprint : undefined,
+      merchant: isEditing ? editingTransaction?.merchant : smsDraft?.merchant ?? undefined,
+      sourceSmsFingerprint: isEditing ? editingTransaction?.sourceSmsFingerprint : smsDraft?.fingerprint,
     };
 
-    const result = isEditing && editingTransaction
-      ? updateTransaction(editingTransaction.id, payload)
-      : addTransaction(payload);
+    const result = smsDraft
+      ? approveSmsWithEdits(smsDraft.fingerprint, payload)
+      : isEditing && editingTransaction
+        ? updateTransaction(editingTransaction.id, payload)
+        : addTransaction(payload);
 
     // Keep the sheet open with the entered values when the save fails.
     if (!result.ok) {
@@ -265,7 +274,7 @@ export function TransactionSheet() {
       return;
     }
     closeSheet();
-  }, [amount, categoryId, mode, note, date, paymentMethod, nonCardPaymentMethod, isEditing, editingTransaction, addTransaction, updateTransaction, closeSheet]);
+  }, [amount, categoryId, mode, note, date, paymentMethod, nonCardPaymentMethod, isEditing, editingTransaction, smsDraft, addTransaction, updateTransaction, approveSmsWithEdits, closeSheet]);
 
   const handleCalculatorKey = useCallback((key: typeof CALCULATOR_KEYS[number]) => {
     if (key === '=') {
@@ -397,7 +406,7 @@ export function TransactionSheet() {
             <div className="sticky top-0 bg-card z-10 px-6 pt-4 pb-2">
               <div className="flex items-center justify-between mb-4">
                 <h2 id="transaction-sheet-title" className="text-lg font-bold text-foreground" style={{ fontFamily: 'var(--font-display)' }}>
-                  {isEditing ? 'Edit Transaction' : 'Add Transaction'}
+                  {isEditing ? 'Edit Transaction' : smsDraft ? 'Review bank SMS' : 'Add Transaction'}
                 </h2>
                 <div className="flex items-center gap-2">
                   {isEditing && (
@@ -472,7 +481,7 @@ export function TransactionSheet() {
                     </button>
                   );
                 })}
-                {!isEditing && (
+                {!isEditing && !smsDraft && (
                   <button
                     type="button"
                     data-testid="type-card-bill"
@@ -509,6 +518,15 @@ export function TransactionSheet() {
             </div>
 
             <div className="px-6 pb-8 space-y-6">
+              {smsDraft && (
+                <div className="rounded-xl bg-muted px-4 py-3" data-testid="sms-draft-source">
+                  <p className="text-xs font-semibold text-muted-foreground">
+                    From {bankNameForSender(smsDraft.senderId)} SMS &middot; {formatDateLabel(smsDraft.dateISO, { day: 'numeric', month: 'short', year: 'numeric' })}
+                  </p>
+                  <p className="mt-1 text-xs text-foreground whitespace-pre-wrap break-words">{smsDraft.rawBody}</p>
+                  <p className="mt-2 text-xs text-muted-foreground">Check the details below. Nothing is added until you approve.</p>
+                </div>
+              )}
               {/* Amount */}
               <div>
                 <label htmlFor="amount-input" className="text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-2 block">
@@ -778,9 +796,11 @@ export function TransactionSheet() {
               >
                 {isEditing
                   ? 'Save Changes'
-                  : mode === 'income'
-                    ? incomeKind === 'refund' ? 'Add Refund' : incomeKind === 'withdrawal' ? 'Move from Savings' : 'Add Income'
-                    : mode === 'save' ? 'Add Savings' : 'Add Expense'}
+                  : smsDraft
+                    ? 'Approve and add'
+                    : mode === 'income'
+                      ? incomeKind === 'refund' ? 'Add Refund' : incomeKind === 'withdrawal' ? 'Move from Savings' : 'Add Income'
+                      : mode === 'save' ? 'Add Savings' : 'Add Expense'}
               </motion.button>
               {(!calculatedAmount || calculatedAmount <= 0 || !categoryId) && (
                 <p className="text-xs text-muted-foreground text-center" data-testid="submit-hint">

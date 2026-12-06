@@ -1,5 +1,5 @@
 import { createContext, useContext, useState, useEffect, useRef, ReactNode, useCallback, useMemo } from 'react';
-import { Transaction, Category, Budget, BudgetPlan, RecurringExpense, SavingsGoal, SAVINGS_CATEGORY_IDS, SYSTEM_ADJUSTMENT_CATEGORY_IDS, MonthReconciliation } from '@/lib/types';
+import { Transaction, Category, Budget, BudgetPlan, RecurringExpense, SavingsGoal, SAVINGS_CATEGORY_IDS, SYSTEM_ADJUSTMENT_CATEGORY_IDS, MonthReconciliation, type ParsedSms } from '@/lib/types';
 import { currentMonth, isValidDateStr, lastDateOfMonth, localDateStr } from '@/lib/domain/periods';
 import {
   balanceThroughEndOf,
@@ -49,6 +49,7 @@ import { readFinanceData, type StoredFinanceData } from '@/lib/storage/finance-r
 import type { FinanceLoad } from '@/lib/storage/startup';
 import { getLastDueMonthBeforeDate, planRecurringGeneration } from '@/lib/domain/recurring';
 import { applyBudgetCopy, budgetCopyCount, budgetSummary, planBudgetCopy, type BudgetSummary } from '@/lib/domain/budgets';
+import { MAX_DISMISSED_FINGERPRINTS, planSmsSync, smsToTransaction } from '@/lib/domain/sms/reconcile';
 
 const SAVINGS_CATEGORY_ID_SET: ReadonlySet<string> = new Set(SAVINGS_CATEGORY_IDS);
 const SYSTEM_ADJUSTMENT_ID_SET: ReadonlySet<string> = new Set(SYSTEM_ADJUSTMENT_CATEGORY_IDS);
@@ -81,6 +82,20 @@ interface FinanceData {
   reconciliations: MonthReconciliation[];
   savingsGoal: SavingsGoal;
   budgetPlans: BudgetPlan[];
+  smsPending: ParsedSms[];
+  smsLinked: Record<string, ParsedSms>;
+  smsDismissed: string[];
+  smsLastScan: number;
+}
+
+/** Counts from one SMS sync (PRD FR-10). */
+export interface SmsSyncCounts {
+  /** New SMS waiting for approval. */
+  added: number;
+  /** SMS linked to entries the user already added. */
+  matched: number;
+  /** Second SMS for a movement already seen, ignored automatically. */
+  duplicates: number;
 }
 
 const STORAGE_KEY_FOR: Record<keyof FinanceData, FinanceStorageKey> = {
@@ -91,6 +106,10 @@ const STORAGE_KEY_FOR: Record<keyof FinanceData, FinanceStorageKey> = {
   reconciliations: 'reconciliations',
   savingsGoal: 'savingsGoal',
   budgetPlans: 'budgetPlans',
+  smsPending: 'smsPending',
+  smsLinked: 'smsLinked',
+  smsDismissed: 'smsDismissed',
+  smsLastScan: 'smsLastScan',
 };
 
 /** Canonical per-month summary (defined in `lib/domain/finance-metrics`). */
@@ -313,12 +332,36 @@ interface FinanceContextType {
   storageError: string | null;
   clearStorageError: () => void;
 
+  /** Bank SMS waiting for approval, newest first (PRD FR-10). */
+  pendingSms: ParsedSms[];
+  /** Handled SMS: added as new entries or matched to existing ones. */
+  linkedSms: Record<string, ParsedSms>;
+  /** Epoch ms when the last completed SMS sync started; `0` before the first. */
+  smsLastScan: number;
+  /** Saves newly read SMS: duplicates ignored, strong matches linked, the rest pending. */
+  applySmsSync: (incoming: ParsedSms[], scanStartedAt: number) => { ok: true; counts: SmsSyncCounts } | { ok: false; message: string };
+  /** Adds pending SMS as entries with their suggested categories. */
+  approveSms: (fingerprints: string[]) => { ok: true; count: number } | { ok: false; message: string };
+  /** Adds one pending SMS with the user's corrections from the entry sheet. */
+  approveSmsWithEdits: (fingerprint: string, entry: Omit<Transaction, 'id'>) => FinanceWriteResult;
+  /** Drops pending SMS without adding anything; they never come back. */
+  ignoreSms: (fingerprints: string[]) => FinanceWriteResult;
+  /** Ties a pending SMS to an entry the user already added, instead of adding a new one. */
+  linkSmsToTransaction: (fingerprint: string, transactionId: string) => FinanceWriteResult;
+  /** Undoes a match: the entry loses the link and the SMS waits for review again. */
+  unlinkSms: (fingerprint: string) => FinanceWriteResult;
+  /** Pending SMS being reviewed in the entry sheet, if any. */
+  smsDraft: ParsedSms | null;
+  openSmsReviewSheet: (fingerprint: string) => void;
 }
 
 const FinanceContext = createContext<FinanceContextType | null>(null);
 
 const RELOAD_FAILED_MESSAGE =
   'Couldn\u2019t reload your saved data. Close and reopen the app to see the latest saved data.';
+const SMS_ALREADY_HANDLED_MESSAGE = 'This SMS was already handled. Nothing was changed.';
+const SMS_CARD_LIMIT_MESSAGE =
+  'A card bill payment is more than the unpaid card amount. Add the card purchases first, or record the payment from Card dues. Nothing was saved.';
 
 function emptySavingsGoal(): SavingsGoal {
   return { goal: { monthly: 0, annual: 0 }, emergency: { monthly: 0, annual: 0 } };
@@ -332,6 +375,10 @@ const EMPTY_STORED_DATA: StoredFinanceData = {
   reconciliations: [],
   budgetPlans: [],
   savingsGoal: null,
+  smsPending: [],
+  smsLinked: {},
+  smsDismissed: [],
+  smsLastScan: 0,
 };
 
 /** Applies the load-time defaults to validated stored data (DATABASE §10.3). */
@@ -344,6 +391,10 @@ function toFinanceData(stored: StoredFinanceData): FinanceData {
     reconciliations: stored.reconciliations,
     savingsGoal: stored.savingsGoal ?? emptySavingsGoal(),
     budgetPlans: stored.budgetPlans,
+    smsPending: stored.smsPending,
+    smsLinked: stored.smsLinked,
+    smsDismissed: stored.smsDismissed,
+    smsLastScan: stored.smsLastScan,
   };
 }
 
@@ -368,6 +419,11 @@ export function FinanceProvider({ children, initialLoad }: FinanceProviderProps)
   const [reconciliations, setReconciliations] = useState<MonthReconciliation[]>(initial.data.reconciliations);
   const [savingsGoal, setSavingsGoalState] = useState<SavingsGoal>(initial.data.savingsGoal);
   const [budgetPlans, setBudgetPlans] = useState<BudgetPlan[]>(initial.data.budgetPlans);
+  const [smsPending, setSmsPending] = useState<ParsedSms[]>(initial.data.smsPending);
+  const [smsLinked, setSmsLinked] = useState<Record<string, ParsedSms>>(initial.data.smsLinked);
+  const [smsDismissed, setSmsDismissed] = useState<string[]>(initial.data.smsDismissed);
+  const [smsLastScan, setSmsLastScan] = useState<number>(initial.data.smsLastScan);
+  const [smsDraft, setSmsDraft] = useState<ParsedSms | null>(null);
   const [selectedMonth, setSelectedMonth] = useState<string>(currentMonth);
   const [isSheetOpen, setIsSheetOpen] = useState(false);
   const [editingTransaction, setEditingTransaction] = useState<Transaction | null>(null);
@@ -380,8 +436,8 @@ export function FinanceProvider({ children, initialLoad }: FinanceProviderProps)
 
   // Latest committed data, so consecutive writes in one event never build on
   // stale state. Synced from React state on every render.
-  const latest = useRef<FinanceData>({ transactions, categories, budgets, recurringExpenses, reconciliations, savingsGoal, budgetPlans });
-  latest.current = { transactions, categories, budgets, recurringExpenses, reconciliations, savingsGoal, budgetPlans };
+  const latest = useRef<FinanceData>({ transactions, categories, budgets, recurringExpenses, reconciliations, savingsGoal, budgetPlans, smsPending, smsLinked, smsDismissed, smsLastScan });
+  latest.current = { transactions, categories, budgets, recurringExpenses, reconciliations, savingsGoal, budgetPlans, smsPending, smsLinked, smsDismissed, smsLastScan };
 
   const kinds = useMemo(() => categoryKinds(categories), [categories]);
 
@@ -403,6 +459,10 @@ export function FinanceProvider({ children, initialLoad }: FinanceProviderProps)
     if (changes.reconciliations) setReconciliations(changes.reconciliations);
     if (changes.savingsGoal) setSavingsGoalState(changes.savingsGoal);
     if (changes.budgetPlans) setBudgetPlans(changes.budgetPlans);
+    if (changes.smsPending) setSmsPending(changes.smsPending);
+    if (changes.smsLinked) setSmsLinked(changes.smsLinked);
+    if (changes.smsDismissed) setSmsDismissed(changes.smsDismissed);
+    if (changes.smsLastScan !== undefined) setSmsLastScan(changes.smsLastScan);
     setLastChangedAt(Date.now());
     return { ok: true };
   }, []);
@@ -575,6 +635,7 @@ export function FinanceProvider({ children, initialLoad }: FinanceProviderProps)
 
   const openSheet = useCallback((initialMode?: SheetMode, options?: { date?: string }) => {
     setEditingTransaction(null);
+    setSmsDraft(null);
     setSheetInitialMode(initialMode ?? null);
     setSheetInitialDate(options?.date && isValidDateStr(options.date) ? options.date : null);
     setIsSheetOpen(true);
@@ -582,6 +643,17 @@ export function FinanceProvider({ children, initialLoad }: FinanceProviderProps)
 
   const openEditSheet = useCallback((t: Transaction) => {
     setEditingTransaction(t);
+    setSmsDraft(null);
+    setSheetInitialMode(null);
+    setSheetInitialDate(null);
+    setIsSheetOpen(true);
+  }, []);
+
+  const openSmsReviewSheet = useCallback((fingerprint: string) => {
+    const sms = latest.current.smsPending.find(item => item.fingerprint === fingerprint);
+    if (!sms) return;
+    setEditingTransaction(null);
+    setSmsDraft(sms);
     setSheetInitialMode(null);
     setSheetInitialDate(null);
     setIsSheetOpen(true);
@@ -590,6 +662,7 @@ export function FinanceProvider({ children, initialLoad }: FinanceProviderProps)
   const closeSheet = useCallback(() => {
     setIsSheetOpen(false);
     setEditingTransaction(null);
+    setSmsDraft(null);
     setSheetInitialMode(null);
     setSheetInitialDate(null);
   }, []);
@@ -757,6 +830,10 @@ export function FinanceProvider({ children, initialLoad }: FinanceProviderProps)
     setReconciliations(next.reconciliations);
     setSavingsGoalState(next.savingsGoal);
     setBudgetPlans(next.budgetPlans);
+    setSmsPending(next.smsPending);
+    setSmsLinked(next.smsLinked);
+    setSmsDismissed(next.smsDismissed);
+    setSmsLastScan(next.smsLastScan);
     setLastChangedAt(Date.now());
   }, []);
 
@@ -802,6 +879,123 @@ export function FinanceProvider({ children, initialLoad }: FinanceProviderProps)
     }
     processRecurring();
   }, [recurringExpenses, processRecurring]);
+
+  // SMS import (PRD FR-10). Nothing becomes an entry without the user's
+  // approval, and every action saves SMS state and transactions together.
+  const handledSms = (sms: ParsedSms, linkKind: 'added' | 'matched'): ParsedSms =>
+    ({ ...sms, linkKind, rawBody: linkKind === 'added' ? '' : sms.rawBody });
+
+  // A card bill payment can't be more than the unpaid card amount (PRD FR-04).
+  const fitsCardLimit = (next: Transaction[], entry: Omit<Transaction, 'id'>): boolean =>
+    entry.paymentMethod !== 'credit-card-payment' || entry.amount <= cardBillPaymentLimit(next, entry.date) + 0.005;
+
+  const applySmsSync = useCallback((incoming: ParsedSms[], scanStartedAt: number):
+    { ok: true; counts: SmsSyncCounts } | { ok: false; message: string } => {
+    const current = latest.current;
+    const plan = planSmsSync(
+      incoming,
+      { pending: current.smsPending, dismissed: current.smsDismissed, linked: current.smsLinked },
+      current.transactions,
+      scanStartedAt,
+    );
+    const changes: Partial<FinanceData> = {
+      smsPending: plan.pending,
+      smsLinked: plan.linked,
+      smsDismissed: plan.dismissed,
+      smsLastScan: scanStartedAt,
+    };
+    if (plan.transactions) changes.transactions = plan.transactions;
+    const result = commit(changes);
+    if (!result.ok) return result;
+    return { ok: true, counts: { added: plan.added, matched: plan.matched, duplicates: plan.duplicates } };
+  }, [commit]);
+
+  const approveSms = useCallback((fingerprints: string[]): { ok: true; count: number } | { ok: false; message: string } => {
+    const current = latest.current;
+    const wanted = new Set(fingerprints);
+    const items = current.smsPending.filter(sms => wanted.has(sms.fingerprint));
+    if (items.length === 0) return { ok: true, count: 0 };
+    let next = current.transactions;
+    const linked = { ...current.smsLinked };
+    // Oldest first, so card purchases are in before a later bill payment.
+    for (const sms of [...items].sort((a, b) => a.timestamp - b.timestamp)) {
+      const entry = smsToTransaction(sms, current.categories);
+      if (!fitsCardLimit(next, entry)) return { ok: false, message: SMS_CARD_LIMIT_MESSAGE };
+      next = [{ ...entry, id: createId() }, ...next];
+      linked[sms.fingerprint] = handledSms(sms, 'added');
+    }
+    const result = commit({
+      transactions: next,
+      smsPending: current.smsPending.filter(sms => !wanted.has(sms.fingerprint)),
+      smsLinked: linked,
+    });
+    return result.ok ? { ok: true, count: items.length } : result;
+  }, [commit]);
+
+  const approveSmsWithEdits = useCallback((fingerprint: string, entry: Omit<Transaction, 'id'>): FinanceWriteResult => {
+    const current = latest.current;
+    const sms = current.smsPending.find(item => item.fingerprint === fingerprint);
+    if (!sms) return { ok: false, message: SMS_ALREADY_HANDLED_MESSAGE };
+    if (entry.savingsCorrection || entry.categoryId === '_adjustment-savings') {
+      return { ok: false, message: 'Savings corrections must be recorded in month-end reconciliation. Nothing was saved.' };
+    }
+    if (!Number.isFinite(entry.amount) || entry.amount <= 0 || !isValidDateStr(entry.date)) {
+      return { ok: false, message: 'Enter an amount above \u20b90 and a valid date. Nothing was saved.' };
+    }
+    if (isInactiveCategory(entry.categoryId)) return { ok: false, message: INACTIVE_CATEGORY_MESSAGE };
+    if (!fitsCardLimit(current.transactions, entry)) return { ok: false, message: SMS_CARD_LIMIT_MESSAGE };
+    return commit({
+      transactions: [{ ...entry, sourceSmsFingerprint: fingerprint, id: createId() }, ...current.transactions],
+      smsPending: current.smsPending.filter(item => item.fingerprint !== fingerprint),
+      smsLinked: { ...current.smsLinked, [fingerprint]: handledSms(sms, 'added') },
+    });
+  }, [commit]);
+
+  const ignoreSms = useCallback((fingerprints: string[]): FinanceWriteResult => {
+    const current = latest.current;
+    const wanted = new Set(fingerprints.filter(fp => current.smsPending.some(sms => sms.fingerprint === fp)));
+    if (wanted.size === 0) return { ok: true };
+    const dismissed = [...current.smsDismissed.filter(fp => !wanted.has(fp)), ...wanted];
+    return commit({
+      smsPending: current.smsPending.filter(sms => !wanted.has(sms.fingerprint)),
+      smsDismissed: dismissed.slice(-MAX_DISMISSED_FINGERPRINTS),
+    });
+  }, [commit]);
+
+  const linkSmsToTransaction = useCallback((fingerprint: string, transactionId: string): FinanceWriteResult => {
+    const current = latest.current;
+    const sms = current.smsPending.find(item => item.fingerprint === fingerprint);
+    if (!sms) return { ok: false, message: SMS_ALREADY_HANDLED_MESSAGE };
+    const target = current.transactions.find(tx => tx.id === transactionId);
+    if (!target || target.sourceSmsFingerprint) {
+      return { ok: false, message: 'That entry is already matched to another SMS, or it was deleted. Nothing was changed.' };
+    }
+    return commit({
+      transactions: current.transactions.map(tx => (tx.id === transactionId ? { ...tx, sourceSmsFingerprint: fingerprint } : tx)),
+      smsPending: current.smsPending.filter(item => item.fingerprint !== fingerprint),
+      smsLinked: { ...current.smsLinked, [fingerprint]: handledSms(sms, 'matched') },
+    });
+  }, [commit]);
+
+  const unlinkSms = useCallback((fingerprint: string): FinanceWriteResult => {
+    const current = latest.current;
+    const entry = current.smsLinked[fingerprint];
+    if (!entry || entry.linkKind === 'added') {
+      return { ok: false, message: 'This SMS can\u2019t be unmatched. Edit or delete the entry in Transactions instead. Nothing was changed.' };
+    }
+    const { linkKind: _linkKind, ...sms } = entry;
+    const linked = { ...current.smsLinked };
+    delete linked[fingerprint];
+    return commit({
+      transactions: current.transactions.map(tx => {
+        if (tx.sourceSmsFingerprint !== fingerprint) return tx;
+        const { sourceSmsFingerprint: _source, ...rest } = tx;
+        return rest;
+      }),
+      smsPending: [sms, ...current.smsPending].sort((a, b) => b.timestamp - a.timestamp),
+      smsLinked: linked,
+    });
+  }, [commit]);
 
   // Every total below comes from lib/domain (PRD §6); the context only
   // supplies the selected month, today's date, and the category kinds.
@@ -1111,6 +1305,9 @@ export function FinanceProvider({ children, initialLoad }: FinanceProviderProps)
       getMonthSummary,
       reloadFromStorage, processRecurring, lastChangedAt,
       storageError, clearStorageError,
+      pendingSms: smsPending, linkedSms: smsLinked, smsLastScan,
+      applySmsSync, approveSms, approveSmsWithEdits, ignoreSms, linkSmsToTransaction, unlinkSms,
+      smsDraft, openSmsReviewSheet,
     }}>
       {children}
     </FinanceContext.Provider>

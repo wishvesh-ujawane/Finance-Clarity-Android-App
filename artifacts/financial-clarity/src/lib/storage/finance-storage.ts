@@ -14,15 +14,25 @@ export const FINANCE_STORAGE_KEYS = {
   reconciliations: STORAGE_KEYS.reconciliations,
   savingsGoal: STORAGE_KEYS.savingsGoal,
   budgetPlans: STORAGE_KEYS.budgetPlans,
+  smsPending: STORAGE_KEYS.smsPending,
+  smsLinked: STORAGE_KEYS.smsLinked,
+  smsDismissed: STORAGE_KEYS.smsDismissed,
+  smsLastScan: STORAGE_KEYS.smsLastScan,
 } as const;
 
 export type FinanceStorageKey = keyof typeof FINANCE_STORAGE_KEYS;
 
 // Categories first so new transactions never reference a missing category;
 // transactions before recurring cursors and reconciliation records (§7.3).
+// SMS state follows transactions, with the scan time last of the SMS keys,
+// so a failed sync is simply repeated.
 const FINANCE_WRITE_ORDER: FinanceStorageKey[] = [
   'categories',
   'transactions',
+  'smsPending',
+  'smsLinked',
+  'smsDismissed',
+  'smsLastScan',
   'reconciliations',
   'recurring',
   'budgets',

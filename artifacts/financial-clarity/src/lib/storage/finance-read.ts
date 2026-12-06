@@ -4,7 +4,7 @@
  * copied to `financial-clarity:backup:<key>:<epoch_ms>` before the valid part
  * is returned, so nothing is dropped silently.
  */
-import type { Budget, BudgetPlan, Category, MonthReconciliation, RecurringExpense, SavingsGoal, Transaction } from '@/lib/types';
+import type { Budget, BudgetPlan, Category, MonthReconciliation, ParsedSms, RecurringExpense, SavingsGoal, Transaction } from '@/lib/types';
 import { FINANCE_STORAGE_KEYS, type FinanceStorageKey } from './finance-storage';
 import { quarantineKey, quarantineKeyPrefix } from './keys';
 import {
@@ -12,6 +12,7 @@ import {
   isValidBudget,
   isValidBudgetPlan,
   isValidCategory,
+  isValidParsedSms,
   isValidReconciliation,
   isValidRecurring,
   isValidSavingsGoalEntry,
@@ -27,6 +28,14 @@ export interface StoredFinanceData {
   budgetPlans: BudgetPlan[];
   /** `null` when nothing usable is stored. */
   savingsGoal: SavingsGoal | null;
+  /** SMS waiting for approval (DATABASE §4.11). */
+  smsPending: ParsedSms[];
+  /** Handled SMS by fingerprint: added as new entries or matched to existing ones. */
+  smsLinked: Record<string, ParsedSms>;
+  /** Fingerprints of ignored or duplicate SMS. */
+  smsDismissed: string[];
+  /** Epoch ms when the last completed sync started; `0` before the first sync. */
+  smsLastScan: number;
 }
 
 export interface QuarantineReport {
@@ -128,6 +137,35 @@ export function readFinanceData(options: FinanceReadOptions = {}): FinanceReadRe
     return null;
   };
 
+  const readSmsLinked = (): Record<string, ParsedSms> => {
+    const raw = localStorage.getItem(FINANCE_STORAGE_KEYS.smsLinked);
+    if (!raw) return {};
+    const parsed = parse(raw);
+    if (!parsed.ok || !isObject(parsed.value) || Array.isArray(parsed.value)) {
+      report('smsLinked', raw, null);
+      return {};
+    }
+    const valid: Record<string, ParsedSms> = {};
+    let invalid = 0;
+    for (const [fingerprint, value] of Object.entries(parsed.value)) {
+      if (isValidParsedSms(value) && value.fingerprint === fingerprint) valid[fingerprint] = value;
+      else invalid += 1;
+    }
+    if (invalid > 0) report('smsLinked', raw, invalid);
+    return valid;
+  };
+
+  const readSmsLastScan = (): number => {
+    const raw = localStorage.getItem(FINANCE_STORAGE_KEYS.smsLastScan);
+    if (!raw) return 0;
+    const parsed = parse(raw);
+    if (!parsed.ok || typeof parsed.value !== 'number' || !Number.isFinite(parsed.value) || parsed.value < 0) {
+      report('smsLastScan', raw, null);
+      return 0;
+    }
+    return parsed.value;
+  };
+
   try {
     const data: StoredFinanceData = {
       transactions: readArray('transactions', isValidTransaction),
@@ -137,6 +175,10 @@ export function readFinanceData(options: FinanceReadOptions = {}): FinanceReadRe
       reconciliations: readArray('reconciliations', isValidReconciliation),
       budgetPlans: readArray('budgetPlans', isValidBudgetPlan),
       savingsGoal: readSavingsGoal(),
+      smsPending: readArray('smsPending', isValidParsedSms),
+      smsLinked: readSmsLinked(),
+      smsDismissed: readArray('smsDismissed', (value: unknown): value is string => typeof value === 'string' && value.length > 0),
+      smsLastScan: readSmsLastScan(),
     };
     return { ok: true, data, quarantined };
   } catch {

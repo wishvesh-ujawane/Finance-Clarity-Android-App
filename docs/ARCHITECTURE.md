@@ -29,7 +29,7 @@ Labels used in this document:
 | Equivalent totals match across screens | PRD §6, §12, §14.2 | One pure domain module owns every financial definition; screens never recompute |
 | Never report success before a durable save | PRD §9, §11; DESIGN §1.2, §7.3 | Persist first, then update state; storage errors are returned, never swallowed |
 | Old data and backups keep working | PRD FR-01, FR-11, §9 | Frozen storage keys, versioned schemas, forward-only migrations |
-| Remove SMS completely | PRD FR-10 | Delete SMS code, routes, plugin, and permission; keep legacy data readable |
+| Read-only SMS import with approval (D13, supersedes the earlier SMS removal) | PRD FR-10; ADR-0013 | `READ_SMS` and one local read-only plugin behind a platform adapter; pure parsing and reconciliation in the domain; `FinanceContext` saves approved SMS persist-first; existing SMS keys reused |
 | Privacy and Play Store readiness | PRD FR-12, D9 | Minimal permissions, no analytics, scrubbed diagnostics, accurate disclosures |
 | Maintainability | PRD §12 | Reuse existing contexts and UI conventions; no new state or infrastructure frameworks |
 
@@ -72,6 +72,7 @@ The stack below is mostly what already exists. The recommendation is to **keep i
 | `@codetrix-studio/capacitor-google-auth` | Google sign-in for Drive authorization only |
 | ~~`@capacitor-firebase/app`, `@capacitor-firebase/crashlytics`~~ | **Removed 2026-11-12 (D9).** The app sends no crash diagnostics |
 | Local `ScreenSecurity` plugin (`android/app/.../ScreenSecurityPlugin.java`) | Sets `FLAG_SECURE` while the app lock is enabled (§15.3) |
+| Local `SmsInbox` plugin (`android/app/.../SmsInboxPlugin.java`) | Reads the SMS inbox, read-only, for SMS import (PRD FR-10, D13, ADR-0013). Never sends, deletes, or changes SMS |
 
 ### 2.3 Explicitly not used in the MVP
 
@@ -85,7 +86,7 @@ The stack below is mostly what already exists. The recommendation is to **keep i
 | Global state libraries (Redux, Zustand, etc.) | Existing React contexts are enough for one user's local dataset |
 | Analytics, ads, attribution, or remote-config SDKs | PRD §14: no new telemetry |
 | AI or LLM SDKs | PRD §3, §13: out of scope |
-| SMS plugins or parsers | PRD FR-10: removed |
+| Third-party SMS plugins or SMS network services | PRD FR-10 (D13): SMS are read on the device by the local `SmsInbox` plugin only |
 
 ### 2.4 Alternatives considered and rejected
 
@@ -117,7 +118,7 @@ The stack below is mostly what already exists. The recommendation is to **keep i
 │   │                               ├─▶ Storage adapter ─▶ WebView localStorage     │   │
 │   │                               └─▶ Platform adapters ─▶ Capacitor plugins      │   │
 │   └───────────────────────────────────────────────────────────────────────────────┘   │
-│        Native: BiometricPrompt · App lifecycle · Filesystem · Share sheet             │
+│        Native: BiometricPrompt · App lifecycle · Filesystem · Share sheet · SMS inbox │
 └──────────┬──────────────────────────────────────────────────────────────┬─────────────┘
            │ HTTPS + OAuth (drive.file)                                   │ User-initiated intents
            ▼                                                              ▼
@@ -151,7 +152,8 @@ Keep the existing contexts and give each a clear owner role:
 
 | Context | Owns |
 |---|---|
-| `FinanceContext` | Transactions, categories, budgets, recurring rules, savings targets, reconciliation, selected month. **Only writer of finance entities.** |
+| `FinanceContext` | Transactions, categories, budgets, recurring rules, savings targets, reconciliation, SMS import state (pending, linked, ignored, last sync), selected month. **Only writer of finance entities.** |
+| `SmsImportContext` | SMS permission state, sync status and last error, manual and automatic SMS sync. Reads SMS through the platform adapter and saves through `FinanceContext` (D13) |
 | `SecurityContext` | Lock configuration, lock/unlock state, cooldown, background-lock timer |
 | `BackupContext` | Google connection state, backup preferences, backup/restore operations and status |
 | `MonthEndReviewContext` | Review eligibility and per-month completion/dismissal |
@@ -165,7 +167,7 @@ Rules:
 
 ### 4.3 Routing and navigation
 
-- Routes: `/`, `/transactions`, `/budgets`, `/analysis`, `/settings`, and Settings sub-pages (`/settings/profile`, `/settings/categories`, `/settings/recurring`, `/settings/savings`, `/settings/security`, `/settings/backup`, `/settings/changelog`), plus Not Found. `/settings/security` is reached from Profile (DESIGN §6.4). `/settings/sms-auto-import` was removed (A1) and now renders Not Found.
+- Routes: `/`, `/transactions`, `/budgets`, `/analysis`, `/settings`, and Settings sub-pages (`/settings/profile`, `/settings/categories`, `/settings/recurring`, `/settings/savings`, `/settings/security`, `/settings/backup`, `/settings/changelog`, `/settings/sms-import`), plus Not Found. `/settings/security` is reached from Profile (DESIGN §6.4). `/settings/sms-import` is the SMS import page (D13). The old `/settings/sms-auto-import` route was removed (A1) and still renders Not Found.
 - The Android back button is handled once in the app shell through `@capacitor/app`. It closes the topmost layer first, in DESIGN §6.4 order: FAB menu → dialog → sheet → sub-page → Dashboard → exit.
 - Launch overlays appear in a strict order: **lock screen → onboarding → month-end prompt**. Only one appears at a time (DESIGN §6.5).
 - While the app is locked, financial screens are **not rendered at all**. Hiding them visually is not enough. The lock screen is the topmost layer (DESIGN G12).
@@ -196,7 +198,7 @@ The workspace contains a single package, `artifacts/financial-clarity`. The form
    - If core data cannot be read at all, a migration fails, or the data comes from a newer app version, `StartupErrorScreen` shows a full-screen explanation with **Try again**. If invalid data was found but its quarantine copy could not be saved, the screen also offers **Continue without it**, which needs an explicit confirmation (DESIGN §8.2).
 3. **Security.** If the lock is enabled, show only the lock screen until unlock succeeds.
 4. **Onboarding.** Show it if onboarding is incomplete. Offer the restore choice; starting fresh never deletes existing records (PRD FR-01).
-5. **Recurring processing** runs after unlock, and again on every app resume (§6.4).
+5. **Recurring processing** runs after unlock, and again on every app resume (§6.4). **SMS auto sync** follows the same lifecycle when SMS access was already granted (§6.7).
 6. **Month-end prompt.** Evaluate eligibility; never show it over the lock screen, onboarding, or an open sheet.
 7. **Auto-backup check.** If Google is connected and preferences allow it, run in the background without blocking the UI (§6.5).
 
@@ -262,13 +264,32 @@ Savings reconciliation uses the same transaction ledger: the domain derives comb
 5. Snapshot current values, write the restored data, and roll back if any write fails.
 6. Reload state and report the result.
 
-**Exclusions** (disclosed to users per FR-11): reconciliation records, review completion, onboarding, lock settings, Google session, and backup preferences. Legacy SMS keys are carried for compatibility only and never reactivate SMS features.
+**Exclusions** (disclosed to users per FR-11): reconciliation records, review completion, onboarding, lock settings, Google session, and backup preferences. The SMS keys are backed up and restored in the existing `data.sms` block; since D13 they are active again with the same names and shapes (DATABASE §4.11).
 
 ### 6.6 CSV and image export/import
 
 - **CSV export:** select records → build CSV (the label matches the records actually included) → write to the app cache → open the system share sheet. Escape cells that start with `=`, `+`, `-`, or `@` to prevent formula injection in spreadsheets.
 - **CSV import:** parse → validate each row → detect duplicates → preview counts → commit through the normal write path → report imported, skipped, and invalid counts.
 - **Image export:** render the Overview pane to PNG → share. Failures are shown to the user, not only logged (DESIGN G16).
+
+### 6.7 SMS import (PRD FR-10, D13, ADR-0013)
+
+```
+Trigger: "Sync now" (SMS import page) or auto sync (after unlock / return to foreground)
+  → SmsImportContext (single-flight; auto sync only if access is already granted, never while locked,
+                      at most once per 5 minutes)
+      → Platform: lib/platform/sms-inbox.ts → SmsInbox plugin (read-only, since last sync − 2 days;
+                                                first sync: last 30 days)
+      → Domain: lib/domain/sms/ parse → duplicates → reconcile with existing entries (pure)
+      → FinanceContext.applySmsSync → writeFinanceData (SMS keys + transactions together)
+          ok    → state updates; toast "N bank SMS to review" after auto sync
+          error → state unchanged; error on the SMS import page (or a toast for auto sync)
+```
+
+- **Approval first.** A sync never creates an entry. It only adds SMS to the review list, links SMS that clearly match entries already added, and skips duplicates. Entries are created only by `approveSms` or `approveSmsWithEdits`.
+- **Persist first.** Every SMS action (sync, approve, ignore, link, undo) saves SMS state and transactions in one `writeFinanceData` call, with rollback on failure (DATABASE §7.3). The last-sync time is saved only with a successful sync.
+- **Domain.** `lib/domain/sms/` holds the bank sender registry (`banks.ts`), the parser (`parse.ts`), category hints (`category-hints.ts`), and duplicate and match rules (`reconcile.ts`). It is pure: no React, no I/O.
+- **Platform.** `lib/platform/sms-inbox.ts` is the only code that calls the `SmsInbox` plugin. It returns typed results and `unsupported` in the browser (API.md §6.9).
 
 ---
 
@@ -305,27 +326,28 @@ src/
 ├── main.tsx
 ├── App.tsx                     # providers, routes, overlay priority, error boundary, back handling
 ├── index.css                   # design tokens
-├── pages/                      # one file per route
+├── pages/                      # one file per route (incl. SmsImport.tsx)
 ├── components/
 │   ├── ui/                     # primitives (DESIGN §5); only those in use
 │   ├── analysis/ · month-end/ · onboarding/ · icons/
 │   └── <shared feature components: sheets, dialogs, Navigation, FAB, LockScreen>
-├── context/                    # Finance, Security, Backup, MonthEndReview, Fab
+├── context/                    # Finance, Security, Backup, MonthEndReview, Fab, SmsImport
 ├── hooks/
 └── lib/
     ├── domain/                 # pure rules: baseline metrics, periods, recurring, categories,
-    │                           #   budgets, analysis, month-end
+    │   │                       #   budgets, analysis, month-end
+    │   └── sms/                # bank senders, SMS parser, category hints, duplicate and match rules
     ├── storage/                # key catalogue, entity schemas, local migrations, repository
     ├── backup/                 # backup format, hash, backup-schema migrations
     ├── platform/               # biometric, googleAuth, googleDrive, share/filesystem,
-    │                           #   app lifecycle
+    │                           #   app lifecycle, sms-inbox.ts (read-only SMS inbox)
     ├── csv.ts
     ├── format.ts               # canonical amount and date formatters
     └── types.ts                # domain entity types
 ```
 
 - Tests sit next to the code in `__tests__/` folders.
-- **Removed entirely (A1):** `components/sms/`, `lib/sms/`, `pages/SmsAutoImport.tsx`, and their tests and fixtures.
+- **Removed entirely (A1):** `components/sms/`, `lib/sms/`, `pages/SmsAutoImport.tsx`, and their tests and fixtures. The SMS import approved in D13 was rebuilt in the target layers: `lib/domain/sms/`, `lib/platform/sms-inbox.ts`, `context/SmsImportContext.tsx`, `pages/SmsImport.tsx`, and the native `android/app/src/main/java/com/bytetobrain/fiscalfocus/SmsInboxPlugin.java`.
 - **Migration approach:** move files into `domain/`, `storage/`, and `platform/` when they are next changed, one layer per PR. No big-bang reorganization.
 
 ---
@@ -347,7 +369,7 @@ src/
 | Finance collections | One key per collection: transactions, categories, budgets, recurring rules, savings goal, reconciliation |
 | App state | Security settings, backup preferences, Drive folder cache, Google profile cache, onboarding flags, month-end review state |
 | Quarantine | `financial-clarity:backup:<key>:<timestamp>` holds raw text that failed validation |
-| Legacy | SMS keys are kept read-only for backup compatibility. Never deleted silently (PRD FR-10) |
+| SMS import | The existing SMS keys (`sms-pending`, `sms-linked`, `sms-dismissed`, `sms-last-scan`) are active again for SMS import (D13). Same names and shapes; no new key and no migration (DATABASE §4.11) |
 | New (MVP) | `financial-clarity:storage-version`, used to track local schema migrations |
 
 All key names live in one module, `lib/storage/keys.ts`. No other file contains key strings.
@@ -425,6 +447,7 @@ All key names live in one module, `lib/storage/keys.ts`. No other file contains 
 | Unlocked, Google connected | Core features + Drive backup/restore |
 | Offline | Core features; Drive actions explain that they are unavailable |
 | Unsupported device capability (e.g., no biometrics) | Feature hidden or explained; PIN still works |
+| SMS access not granted, or browser | SMS import explains how to allow access or that it is unsupported; manual entry still works |
 
 ---
 
@@ -486,7 +509,7 @@ Prerequisites: ADR, privacy review, Data safety update, and owner approval.
 | Google Play | Distribution and app signing | Store metadata | — | — | MVP |
 | Google Fonts (runtime) | — | — | — | — | **Removed:** bundle fonts (DESIGN G7) |
 
-No analytics, advertising, crash-reporting, bank, payment, SMS, or AI services. Adding crash reporting back needs a new owner decision, an ADR, and a Data safety update.
+No analytics, advertising, crash-reporting, bank, payment, SMS network, or AI services. SMS are read on the device only (D13); their text leaves the device only inside the user's own Drive backup. Adding crash reporting back needs a new owner decision, an ADR, and a Data safety update.
 
 ---
 
@@ -552,7 +575,7 @@ If AI is ever approved (Future), it must:
 | Persistence | Storage full, storage unavailable | Storage | Sheet banner or page banner; state unchanged | Yes (error code only) |
 | Corrupt data | Invalid JSON at startup | Storage | Startup banner, or full-screen if core data is unreadable; raw data quarantined | Yes (key name + code) |
 | Version | Backup from a newer app | Backup | Restore dialog: "Update the app" | No |
-| Capability | No biometrics; running in browser | Platform | Explanation in place; rest of the screen still works | No |
+| Capability | No biometrics; running in browser; SMS access denied | Platform | Explanation in place; rest of the screen still works | No |
 | Authorization | Google consent denied or token expired | Platform | Settings row status + "Reconnect" | Yes (code only) |
 | Network | Offline, timeout, 5xx | Drive | Persistent toast + status line + Retry | Yes (code only) |
 | Export/share | Share sheet failure | Platform | Toast with reason | Yes (code only) |
@@ -583,6 +606,7 @@ If AI is ever approved (Future), it must:
 | B4 | App ↔ Google | Network | TLS only; OAuth; `drive.file` least-privilege scope; tokens never stored by the app |
 | B5 | ~~App ↔ Crashlytics~~ | — | Removed 2026-11-12 (D9) |
 | B6 | App ↔ share targets | Destination app | User-initiated only; CSV formula escaping; label matches content |
+| B7 | App ↔ SMS inbox | **SMS text** from any sender | Read-only access; plugin results validated; only bank or masked-account SMS parsed; text rendered as text only; never logged; nothing saved as an entry without approval (D13) |
 
 ### 15.2 Threat model
 
@@ -593,7 +617,7 @@ If AI is ever approved (Future), it must:
 
 | Area | Control |
 |---|---|
-| Android permissions | `INTERNET`, `USE_BIOMETRIC`, `USE_FINGERPRINT` (API ≤ 28 only). `READ_SMS` removed from the source manifest (A1); still verify the merged manifest of the release bundle |
+| Android permissions | `INTERNET`, `USE_BIOMETRIC`, `USE_FINGERPRINT` (API ≤ 28 only), `READ_SMS` (read-only SMS import, D13, ADR-0013). No other SMS permission (send, receive, write). Still verify the merged manifest of the release bundle |
 | OS backup | Keep `allowBackup="false"` |
 | WebView | Load bundled assets only; no remote pages; no cleartext traffic. Add a restrictive Content Security Policy allowing only `self` plus the Google API domains in use; verify it on a device |
 | Rendering | No raw HTML injection of user or imported data |
@@ -612,14 +636,15 @@ If AI is ever approved (Future), it must:
 |---|---|---|
 | Static | `pnpm run typecheck`, `pnpm run build` | Whole workspace compiles and builds |
 | Domain unit tests | Vitest | Every PRD §6 definition; period boundaries; recurring rules (31st → short months, Feb in leap and non-leap years, pause/resume skipping, catch-up after time away, **no duplicates on repeated runs**); used vs. unused category and inactive behavior; budget copy overwrite semantics; formatter; analysis guards (insufficient history, no NaN/∞) |
-| Storage and migration | Vitest + jsdom | Quota failure leaves state unchanged and returns an error; corrupt data is quarantined; migrations are idempotent; v1/v2/v3 backup fixtures restore; newer backup is refused; legacy SMS keys survive |
+| Storage and migration | Vitest + jsdom | Quota failure leaves state unchanged and returns an error; corrupt data is quarantined; migrations are idempotent; v1/v2/v3 backup fixtures restore; newer backup is refused; SMS keys are read, validated, and quarantined like other keys |
 | Component | React Testing Library | Entry sheet keeps values after a save failure; busy guard prevents double submit; Delete hidden for used categories; lock screen renders no financial content; destructive confirmations list the exact effects |
 | Cross-screen consistency | Vitest | One fixture dataset → Dashboard, Budgets, Analysis, and Transactions selectors return identical values for the same period (PRD §14.2) |
 | Device (manual) | Physical Android devices | PRD §14 checks; DESIGN §14 at default and 130% font size; TalkBack; keyboard-open forms; airplane-mode use; Drive recovery check; **upgrade install over the previous release keeps data** |
-| Release artifact | Inspect the bundle | No SMS permission, SMS code, or SMS route in the release build; only expected permissions present |
+| SMS import | Vitest + React Testing Library | Parser on synthetic copies of real bank formats (`lib/domain/sms/__tests__/parse.test.ts`); duplicate and match rules (`reconcile.test.ts`); sync, approve, ignore, link, and undo persist first (`context/__tests__/sms-import.test.tsx`); SMS import page states (`pages/__tests__/sms-import.test.tsx`); manifest has `READ_SMS` and only the read-only plugin (`src/__tests__/sms-release-config.test.ts`) |
+| Release artifact | Inspect the bundle | `READ_SMS` is the only SMS permission in the merged manifest; only expected permissions present |
 
-- Test fixtures use synthetic data only. No real financial data in the repo.
-- SMS feature tests were deleted together with the SMS code. Removal regression and legacy-compatibility tests remain.
+- Test fixtures use synthetic data only. No real financial data in the repo. SMS test texts are synthetic copies of bank formats.
+- The SMS removal tests were replaced by the SMS import tests above. e2e NAV-002 opens SMS import from Settings and checks that the old `/settings/sms-auto-import` route still renders Not Found.
 
 ### 16.2 Continuous integration (MVP, minimal)
 
@@ -639,9 +664,9 @@ One GitHub Actions workflow on pull requests: install with frozen lockfile → t
 
 ### 17.2 Play Store readiness (PRD §14.10, D9)
 
-- Data safety form matches §11 exactly: Drive backup (user-initiated, stored in the user's own Drive) and crash diagnostics.
+- Data safety form matches §11 exactly: Drive backup (user-initiated, stored in the user's own Drive) and crash diagnostics. It must also declare SMS access (read on the device; SMS text included in the user's own Drive backup).
 - A privacy policy URL is published.
-- The permissions list matches §15.3.
+- The permissions list matches §15.3. `READ_SMS` needs a Play Permissions Declaration Form and may be rejected under Play's SMS and Call Log policy (ADR-0013).
 - The target API level meets current Play requirements (36).
 
 ### 17.3 Rollback
@@ -674,7 +699,7 @@ None of these items is authorized by this document alone. Each needs owner appro
 
 | ID | Gap in current code | Target | Source |
 |---|---|---|---|
-| A1 | **Resolved in source 2026-11-11:** SMS screens, parsers, native reader, route, and `READ_SMS` permission removed; legacy SMS keys stay readable for backups. A Vitest guard (`src/__tests__/sms-removal-release-config.test.ts`) and e2e NAV-002 prevent regressions. Still missing: merged release manifest check on a machine with the Android SDK | Remove completely; keep legacy SMS keys readable for backups | PRD FR-10 |
+| A1 | **Superseded by D13 / ADR-0013 (2026-12-06).** The removal (2026-11-11) was replaced by a read-only SMS import with `READ_SMS` and the local `SmsInbox` plugin; the SMS keys are active again. `src/__tests__/sms-release-config.test.ts` checks the source manifest, and e2e NAV-002 checks navigation. Still missing: a merged release manifest check on a machine with the Android SDK, which must confirm `READ_SMS` is the only SMS permission, and on-device testing | Read-only SMS import with approval (PRD FR-10) | PRD FR-10, D13 |
 | A2 | **Resolved 2026-11-11:** finance mutations, including budgets, recurring rules, and savings targets, persist first and surface failures; multi-key writes roll back | Persist first, typed results, visible failures | PRD §9; §6.2 |
 | A3 | **Resolved 2026-11-12:** deletion is blocked in the mutation for reserved and used categories (`lib/category-rules.ts`), and categories have active/inactive status with local migration 1 and backup schema v5 (ADR 0006). The owner confirmed the PRD FR-03 picker rule on 2026-11-12 (D6); a category with an active recurring rule cannot be made inactive (ADR-0007) | Domain-enforced usage rule, `active` flag, local migration, backup schema v5 | PRD FR-03 |
 | A4 | **Resolved 2026-11-11:** recurring occurrences have stable rule/month identity; due dates clamp to month-end; resuming skips past paused periods; catch-up is idempotent | Occurrence identity, short-month clamp, skip paused months, idempotent catch-up | PRD FR-07; §6.4 |
@@ -701,7 +726,7 @@ Evidence, severity, and proposed approach for A2, A5, A7, A9, A10, and A12–A16
 - **Requires an ADR** (recorded in `docs/knowledge-base/decisions/`) plus owner approval:
   - renaming storage keys or `appId`;
   - changing the backup schema;
-  - adding Android permissions;
+  - adding Android permissions (for example `READ_SMS`, ADR-0013);
   - adding an external service or runtime dependency category;
   - introducing a backend, sync, AI, or a new money model.
 - The coding agent updates `docs/knowledge-base/` in the same change, following AGENTS.md §12. The former App Oracle agent is retired.

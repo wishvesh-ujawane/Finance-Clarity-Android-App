@@ -2,13 +2,14 @@
 id: feature-transactions
 title: Transactions screen + entry sheet
 date: 2026-06-28
-updated: 2026-11-14
+updated: 2026-12-06
 status: current
 scope: [financial-clarity]
 related:
   - ./dashboard.md
   - ./categories.md
   - ./fab.md
+  - ./sms-import.md
 source-of-truth-files:
   - artifacts/financial-clarity/src/pages/Transactions.tsx
   - artifacts/financial-clarity/src/components/TransactionSheet.tsx
@@ -58,6 +59,12 @@ writes via the context's add / update / delete actions.
   disabled payment-method picker (`{false && …}`, audit F-16) was removed.
 - **Card rows** — card purchases show a "Card" badge; card bill payments show
   "Card payment" with a neutral amount (also on the Dashboard recent list).
+- **Bank SMS** (since 2026-12-06, D13) — when bank SMS wait for review, an
+  info banner "N bank SMS wait(s) for your review." links to
+  [SMS import](./sms-import.md). From there, **Review & edit** opens this
+  sheet in "Review bank SMS" mode: prefilled from the SMS, shows the SMS
+  text, no Card bill tab, and the button reads "Approve and add". Entries
+  from SMS keep a hidden `sourceSmsFingerprint`; it is not shown or exported.
 
 ## Edge cases & empty states
 - Empty month: empty-state placeholder and a hint to add a transaction.

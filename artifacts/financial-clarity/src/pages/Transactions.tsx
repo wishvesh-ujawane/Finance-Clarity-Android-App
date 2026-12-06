@@ -1,6 +1,7 @@
 import { useState, useMemo, useCallback } from 'react';
+import { Link } from 'wouter';
 import { motion } from 'framer-motion';
-import { Calendar, CheckSquare, Download, FileText, Search, X } from 'lucide-react';
+import { Calendar, CheckSquare, Download, FileText, MessageSquareText, Search, X } from 'lucide-react';
 import { useFinance } from '@/context/FinanceContext';
 import { useDefaultFabMenu } from '@/hooks/useDefaultFabMenu';
 import { CategoryIcon } from '@/components/CategoryIcon';
@@ -63,7 +64,7 @@ function formatPeriodLabel(preset: RangePreset, from: string, to: string): strin
 }
 
 export default function Transactions() {
-  const { transactions, categories, openEditSheet, deleteTransaction, recategorizeTransactions, categoryKinds: kinds } = useFinance();
+  const { transactions, categories, openEditSheet, deleteTransaction, recategorizeTransactions, categoryKinds: kinds, pendingSms } = useFinance();
 
   useDefaultFabMenu();
 
@@ -244,6 +245,19 @@ export default function Transactions() {
         </div>
       </div>
       {exportError && <p className="text-xs font-medium text-destructive mb-3">{exportError}</p>}
+      {pendingSms.length > 0 && (
+        <Link
+          href="/settings/sms-import"
+          data-testid="sms-review-banner"
+          className="mb-4 flex min-h-12 items-center gap-3 rounded-xl border border-info/20 bg-info-tint px-4 py-3 text-sm text-foreground hover:bg-info/10"
+        >
+          <MessageSquareText size={16} className="flex-shrink-0 text-info" aria-hidden="true" />
+          <span className="flex-1">
+            {pendingSms.length === 1 ? '1 bank SMS waits' : `${pendingSms.length} bank SMS wait`} for your review.
+          </span>
+          <span className="font-semibold text-info">Review</span>
+        </Link>
+      )}
       {moveMessage && <p className="text-xs font-medium text-success mb-3" role="status" data-testid="move-message">{moveMessage}</p>}
       {selectMode && (
         <p className="text-xs text-muted-foreground mb-3" data-testid="select-hint">

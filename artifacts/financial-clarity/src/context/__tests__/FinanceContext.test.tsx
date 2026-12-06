@@ -133,39 +133,3 @@ describe('FinanceContext category deletion', () => {
   });
 });
 
-describe('FinanceContext after SMS removal', () => {
-  it('keeps legacy storage untouched and exposes no SMS runtime actions', () => {
-    const legacy = {
-      pending: '[{"rawBody":"old bank message"}]',
-      dismissed: '["legacy-fingerprint"]',
-      linked: '{"legacy-fingerprint":{"rawBody":"linked old message"}}',
-      lastScan: '1753000000000',
-    };
-    localStorage.setItem('financial-clarity:sms-pending', legacy.pending);
-    localStorage.setItem('financial-clarity:sms-dismissed', legacy.dismissed);
-    localStorage.setItem('financial-clarity:sms-linked', legacy.linked);
-    localStorage.setItem('financial-clarity:sms-last-scan', legacy.lastScan);
-
-    const { result } = renderHook(() => useFinance(), { wrapper });
-
-    expect(result.current).not.toHaveProperty('runSmsScan');
-    expect(result.current).not.toHaveProperty('approveSms');
-    expect(result.current).not.toHaveProperty('pendingSms');
-    expect(localStorage.getItem('financial-clarity:sms-pending')).toBe(legacy.pending);
-    expect(localStorage.getItem('financial-clarity:sms-dismissed')).toBe(legacy.dismissed);
-    expect(localStorage.getItem('financial-clarity:sms-linked')).toBe(legacy.linked);
-    expect(localStorage.getItem('financial-clarity:sms-last-scan')).toBe(legacy.lastScan);
-
-    act(() => result.current.addTransaction({
-      type: 'expense', amount: 1250, categoryId: 'groceries', date: '2026-07-05',
-      note: 'Reliance Fresh', paymentMethod: 'credit-card', merchant: 'Reliance Fresh',
-      sourceSmsFingerprint: 'legacy-fingerprint',
-    }));
-    expect(result.current.transactions[0]).toMatchObject({
-      amount: 1250,
-      paymentMethod: 'credit-card',
-      merchant: 'Reliance Fresh',
-      sourceSmsFingerprint: 'legacy-fingerprint',
-    });
-  });
-});

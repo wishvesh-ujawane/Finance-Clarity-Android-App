@@ -91,7 +91,7 @@ All key names live in **one module**, `src/lib/storage/keys.ts`. No other file c
 | `google_profile_cache` | `financial-clarity:google-user` | Object, singleton | No (disclosed exclusion) |
 | `app_flags` | `financial-clarity:onboarding-complete`, `financial-clarity:first-run-done` (legacy, read-only), `financial-clarity:connect-drive-banner-dismissed` | String values | No (disclosed exclusion) |
 | `storage_meta` | `financial-clarity:storage-version` | Integer. Written by the migration runner | No |
-| `legacy_sms` | `financial-clarity:sms-pending`, `sms-dismissed`, `sms-linked`, `sms-last-scan` | Legacy, **read-only** | Carried for compatibility only |
+| `sms_import` | `financial-clarity:sms-pending`, `sms-dismissed`, `sms-linked`, `sms-last-scan` | Array, array, object, number (§4.11). Active again since D13; names and shapes unchanged | Yes (`data.sms` block) |
 | `quarantine` | `financial-clarity:backup:<key>:<epoch_ms>` | Raw original text | No |
 
 ---
@@ -111,11 +111,11 @@ This table records income, spending, and savings contributions. A **savings cont
 | `date` | `date` | No | Financial date (date-only) |
 | `note` | string | No (may be `""`) | Free text. Searchable |
 | `paymentMethod` | `enum<cash, bank, credit-card, credit-card-payment>` | Yes | If absent, the entry is treated as consumption (legacy rows). `credit-card-payment` is a bill payment and is **excluded** from consumption (PRD §6). Rules about which payment methods are allowed with which transaction type are **deferred** for later planning |
-| `merchant` | string | Yes | Optional payee (PRD §9). Existing values came from legacy SMS import |
+| `merchant` | string | Yes | Optional payee (PRD §9). Set from the SMS payee when an SMS is approved (D13); older values came from the earlier SMS import |
 | `savingsCorrection` | `enum<increase, spent, transfer>` | Yes | Confirmed combined-savings correction. Reserved for `_adjustment-savings`; `increase` uses income direction, `spent` and `transfer` use expense direction. Not ordinary income, consumption, or contribution |
 | `recurringRuleId` | `id` | Yes | Provenance link to `recurring_rules.id`. Set only by recurring generation |
 | `recurringMonth` | `month` | Yes | The occurrence month this generated entry represents. Both occurrence fields are present together or absent together |
-| `sourceSmsFingerprint` | string | Yes | **Legacy, read-only.** Never written by new code, never shown in the UI, never exported to CSV |
+| `sourceSmsFingerprint` | string | Yes | Soft link to `sms_import` (§4.11). Written when an SMS is approved as this entry or matched to it (D13), and cleared when a match is undone. One entry holds at most one fingerprint. Never shown in the UI, never exported to CSV |
 
 ### 4.2 `categories` — classification and display
 
@@ -240,8 +240,46 @@ The key exists only while a PIN is enabled.
 | `app_flags.first-run-done` | Legacy string | Read once to migrate older users, then ignored |
 | `app_flags.connect-drive-banner-dismissed` | `epoch_ms` string | Dashboard nudge has been dismissed |
 | `storage_meta` | `storage-version`: `int` | Highest local migration that has been applied (§10.1). Currently `3` |
-| `legacy_sms` | Existing shapes, unchanged | **Read-only.** Carried in backups for compatibility. It never reactivates SMS features, and it is never silently deleted (PRD FR-10) |
+| `sms_import` | See §4.11 | Active again since D13 (2026-12-06). Carried in backups. Never silently deleted |
 | `quarantine` | Raw text | Original text of a key or record that failed validation. It is never overwritten by normal writes |
+
+### 4.11 `sms_import` — bank SMS waiting for review and handled SMS
+
+**Approved 2026-12-06 (PRD FR-10, D13, [ADR-0013](knowledge-base/decisions/0013-sms-transaction-import.md)).** The four keys below existed before as legacy, read-only keys. They are active again with the **same names and shapes**, so no key is added or renamed, no local migration runs, and the backup schema version does not change. The only addition is the optional `linkKind` column, which older readers ignore.
+
+| Key | Shape | Description |
+|---|---|---|
+| `financial-clarity:sms-pending` | Array of `ParsedSms`, newest first | SMS waiting for the user's approval. Keeps the full text (`rawBody`) |
+| `financial-clarity:sms-linked` | Object: fingerprint → `ParsedSms` | Handled SMS. `linkKind: 'added'` became a new entry (`rawBody` cleared); `linkKind: 'matched'` was linked to an entry already added (text kept so the match can be undone). Items older than 90 days are dropped on the next saved sync |
+| `financial-clarity:sms-dismissed` | Array of fingerprint strings | Ignored SMS and automatic duplicates. Only the last 3000 are kept |
+| `financial-clarity:sms-last-scan` | `epoch_ms` | Start time of the last **saved** sync; `0` before the first sync. The next sync reads from 2 days before it |
+
+`ParsedSms` columns:
+
+| Column | Type | Null | Description |
+|---|---|---|---|
+| `smsId` | string | No | Inbox ID reported by Android |
+| `fingerprint` | string | No | **PK.** SHA-256 hex of sender, normalised text, and minute. Same fingerprint text as earlier releases, so old ignored fingerprints still apply |
+| `senderId` | string | No | Normalised sender header, for example `HDFCBK` |
+| `amount` | `money` | No | Positive rupees |
+| `direction` | `enum<debit, credit>` | No | Debit becomes an expense; credit becomes income (a refund when `reason` is `refund`) |
+| `merchant` | string | Nullable | Payee read from the SMS |
+| `accountTail` | string | Nullable | Last digits of the account or card |
+| `paymentMethod` | `enum<bank, credit-card, credit-card-payment>` | No | Bank payment, card purchase, or card bill payment |
+| `txnRef` | string | Nullable | UPI reference, Ref, RRN, or UTR |
+| `timestamp` | `epoch_ms` | No | When the SMS was received |
+| `dateISO` | `date` | No | Local date the SMS was received; becomes the entry date |
+| `suggestedCategoryId` | `id` | Nullable | First-guess category. Soft reference; a missing or inactive category falls back to `other` or `other-income` |
+| `reason` | `enum<purchase, refund, salary, card-payment, transfer, unknown>` | No | What the SMS describes |
+| `rawBody` | string | No (may be `""`) | Full SMS text while pending or matched; `""` once added as an entry |
+| `linkKind` | `enum<added, matched>` | Yes | Only on `sms-linked` items |
+
+Rules:
+
+- **Approval first.** A sync never writes `transactions` except to set `sourceSmsFingerprint` on an entry it matches with certainty. New entries are written only when the user approves.
+- **One-to-one.** One entry holds at most one fingerprint, and one SMS is tied to at most one entry.
+- **Validation.** `isValidParsedSms` (`src/lib/storage/schemas.ts`) checks `sms-pending` items and `sms-linked` values (the object key must equal `fingerprint`). `sms-dismissed` must be non-empty strings and `sms-last-scan` a number. Invalid data is quarantined like other keys (§6.1).
+- **Never logged.** SMS text and senders are sensitive (§9).
 
 ---
 
@@ -325,6 +363,7 @@ Solid lines are enforced references. Dotted lines are **soft references**: the r
 | `recurring_rules.categoryId → categories` | Enforced | **RESTRICT** | Counts as "used" (PRD FR-03) |
 | `transactions.recurringRuleId → recurring_rules` | Soft | **NO ACTION**: generated transactions keep the ID after the rule is deleted | PRD FR-07: preserve generated transactions |
 | `reconciliations.adjustmentTxnId → transactions` | Soft | **NO ACTION**: the reconciliation keeps the ID; readers show "adjustment removed" | Month-end behavior is under review (D8). No new cascade is introduced |
+| `transactions.sourceSmsFingerprint → sms_import.fingerprint` | Soft | **NO ACTION**: deleting the entry keeps the handled SMS record, so the SMS is not offered again | D13: an SMS never becomes an entry twice |
 | `savings_targets.bucket ↔ reserved savings category` | Implicit (fixed ID) | Not applicable: reserved categories cannot be deleted | — |
 
 Restore and legacy data can produce an **orphaned `categoryId`**, meaning it points to a category that does not exist. Orphaned references are tolerated when reading and are displayed as an unknown category. The record is **never dropped** and its money **still counts** in totals.
@@ -420,10 +459,13 @@ The order of writes is chosen so that an interrupted run can always be retried s
 | Reconciliation with adjustment | `transactions`, `reconciliations` | Adjustment transaction first, then the reconciliation record. Adjustment amounts are rounded to paise (D12) |
 | Apply a budget preset (D12) | `budgets`, `budget-plans` | Budgets first, then the plan. Rolled back together on failure |
 | Card bill with matched entries (D12) | `transactions` | One write: entries marked as card purchases, untracked card purchase, and the payment |
+| SMS sync, approve, ignore, link, undo (D13) | `categories`, `transactions`, `sms-pending`, `sms-linked`, `sms-dismissed`, `sms-last-scan` (only those that change) | One `writeFinanceData` call. Rolled back together on failure. `sms-last-scan` is written last of the SMS keys and only with a successful sync |
 | Restore | Every key covered by backups | Snapshot all of them, write all of them, and roll back if any write fails |
 | Local migration | The keys it changes, then `storage-version` | The version is written only after all data writes succeed |
 
 Every write follows the **persist-first** flow (ARCHITECTURE §6.2): validate → apply domain rules → write storage → commit to React state only if the write succeeded. Quota errors are shown to the user, along with whether anything was saved.
+
+`writeFinanceData` writes the keys it is given in this fixed order: categories, transactions, smsPending, smsLinked, smsDismissed, smsLastScan, reconciliations, recurring, budgets, budgetPlans, savingsGoal.
 
 ---
 
@@ -473,7 +515,7 @@ Pages and components never access storage directly. **Only the storage layer rea
 | **Financial (high)** | `transactions` (amount, note, merchant, date), `budgets`, `recurring_rules`, `savings_targets`, `reconciliations`, CSV and PNG exports, backup files | Stored only on the device or in the user's Drive. Never logged. Never sent to any diagnostics service |
 | **Credential-derived (high)** | `security_settings.pinHash` and `pinSalt` | The PIN itself is never stored. The hash is never logged or exported. Excluded from backups |
 | **Personal (medium)** | `google_profile_cache` (email, name, photo URL) | Display only. Excluded from backups. Cleared when Google is disconnected. The photo URL is used only to load the image from Google's photo host (API.md §1.1); nothing else is sent off the device |
-| **Legacy (medium)** | `legacy_sms`, `transactions.sourceSmsFingerprint` | Read-only. Not shown in the UI or CSV. Carried in backups for compatibility. Any purge needs a separate proposal (PRD FR-10) |
+| **SMS (high)** | `sms_import` (SMS text, sender, amount, payee, account or card last digits), `transactions.sourceSmsFingerprint` | Stored only on the device and in the user's Drive backup (`data.sms`, D13). Never logged by the app or the native plugin. Fingerprint not shown in the UI or CSV. SMS text is cleared once an SMS is added as an entry |
 | **Operational (low)** | Flags, caches, `backup_preferences`, `storage_meta` | `lastAutoBackupError` holds only an error category |
 | **Secrets** | OAuth access and refresh tokens | **Never stored** by the app. The auth plugin manages them |
 
@@ -482,6 +524,7 @@ Pages and components never access storage directly. **Only the storage layer rea
 - **No encryption at rest** in the MVP (PRD FR-11 defers encryption). The UI says that the app lock does not encrypt storage, and that someone with file-system access can brute-force a 4-digit PIN hash (ARCHITECTURE §9.2).
 - `android:allowBackup="false"` stays. Android's own cloud backup does not copy finance data.
 - **Diagnostics:** none. Crash reporting was removed (D9, 2026-11-12), so no financial or personal data leaves the device except a backup the user sends to their own Drive or a file they choose to share.
+- **SMS:** read on the device only through the read-only `SmsInbox` plugin (D13). SMS text never appears in logs, toasts, or error messages.
 - **CSV export:** cells that start with `=`, `+`, `-`, or `@` are escaped. Exports are marked as **not a full backup**.
 - **Quarantine** keys hold raw financial text. They have the same sensitivity as the original data and are removed by the forgotten-PIN reset.
 
@@ -521,7 +564,7 @@ These existing migrations that run when data loads stay as they are:
 | Version | Change |
 |---|---|
 | 1 → 2 | `transactions.paymentMethod` added (Existing) |
-| 2 → 3 | Legacy SMS block added. Older backups get an empty block (Existing) |
+| 2 → 3 | SMS block added. Older backups get an empty block (Existing) |
 | **3 → 4** | Add optional `transactions.recurringRuleId` and `recurringMonth` as a paired occurrence identity. Existing v3 transactions remain valid without either field |
 | **4 → 5** | Add `categories.active`, defaulting missing values to `true`, and normalize month-less budgets as described by local migration 2. Implemented 2026-11-12 (ADR 0006); a month-less budget that collides is left out of the restore, and the Drive file keeps it |
 | **5 → 6** | Reserve the savings correction category and optional transaction metadata. Existing transactions remain unchanged; refuse an old backup that already uses the reserved ID (ADR 0008) |
@@ -529,7 +572,7 @@ These existing migrations that run when data loads stay as they are:
 
 - A backup with a **newer** schema version is refused with an "update the app" message.
 - Older backups are migrated forward step by step, then validated with the same entity schemas.
-- v4 backups still include the legacy SMS block so they stay compatible. Its contents never reactivate SMS features.
+- v4 and later backups include the SMS block. Since D13 its contents are active: restoring a backup restores the SMS review list and handled SMS. The block keeps its shape (the optional `linkKind` is the only addition), so the backup schema version did not change.
 
 ### 10.3 Seed strategy
 
@@ -561,7 +604,7 @@ These existing migrations that run when data loads stay as they are:
 
 | Path | Covers | Notes |
 |---|---|---|
-| **Google Drive backup** (optional) | `transactions`, `categories`, `budgets`, `recurring_rules`, `savings_targets`, `budget_plans` (v7+), and the legacy SMS block | Manual or automatic. Stored in the user's own Drive |
+| **Google Drive backup** (optional) | `transactions`, `categories`, `budgets`, `recurring_rules`, `savings_targets`, `budget_plans` (v7+), and the SMS block (`sms_import`, active since D13) | Manual or automatic. Stored in the user's own Drive |
 | CSV export and import | Transactions only, with payment method (D12) | **Not a complete backup.** Savings-correction rows are identified in exports and reported as invalid on import; restore them through a full backup |
 | Quarantine keys | Raw text of records that failed validation | Lets the data be recovered by hand. Never overwritten |
 | Android system backup | **None** (`allowBackup=false`) | Onboarding and the Backup screen say so |

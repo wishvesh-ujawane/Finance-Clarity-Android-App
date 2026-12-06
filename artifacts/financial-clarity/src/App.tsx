@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
 import { MotionConfig } from 'framer-motion';
-import { Switch, Route, Router as WouterRouter } from 'wouter';
+import { Switch, Route, Router as WouterRouter, useLocation } from 'wouter';
 import { Toaster } from '@/components/ui/toaster';
+import { ToastAction } from '@/components/ui/toast';
 import { toast } from '@/hooks/use-toast';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { FinanceProvider, useFinance } from '@/context/FinanceContext';
@@ -9,6 +10,7 @@ import { SecurityProvider, useSecurity } from '@/context/SecurityContext';
 import { BackupProvider } from '@/context/BackupContext';
 import { FabProvider } from '@/context/FabContext';
 import { MonthEndReviewProvider, useMonthEndReview } from '@/context/MonthEndReviewContext';
+import { SmsImportProvider, useSmsImport } from '@/context/SmsImportContext';
 import { Navigation } from '@/components/Navigation';
 import { FAB } from '@/components/FAB';
 import { TransactionSheet } from '@/components/TransactionSheet';
@@ -34,6 +36,7 @@ import Categories from '@/pages/Categories';
 import BackupRestore from '@/pages/BackupRestore';
 import SavingsGoals from '@/pages/SavingsGoals';
 import Changelog from '@/pages/Changelog';
+import SmsImport from '@/pages/SmsImport';
 import NotFound from '@/pages/not-found';
 
 function normalizeRouterBase(baseUrl: string) {
@@ -46,6 +49,8 @@ function AppLayout({ quarantined }: { quarantined: QuarantineReport[] }) {
   const { isReady, isLocked } = useSecurity();
   const { setSuppressAutoOpen } = useMonthEndReview();
   const { processRecurring, isCardSheetOpen, openCardSheet, closeCardSheet } = useFinance();
+  const { autoSync } = useSmsImport();
+  const [, navigate] = useLocation();
   const [needsOnboarding, setNeedsOnboarding] = useState<boolean>(() => !isOnboardingComplete());
 
   const showOnboarding = !isLocked && needsOnboarding;
@@ -61,6 +66,34 @@ function AppLayout({ quarantined }: { quarantined: QuarantineReport[] }) {
     document.addEventListener('visibilitychange', onVisible);
     return () => document.removeEventListener('visibilitychange', onVisible);
   }, [isReady, isLocked, processRecurring]);
+
+  // Bank SMS are synced when the app opens and returns to the foreground,
+  // only while unlocked and only if SMS access was already allowed (PRD FR-10).
+  // New SMS wait for approval; nothing is added on its own.
+  useEffect(() => {
+    if (!isReady || isLocked) return;
+    const sync = async () => {
+      const result = await autoSync();
+      if (!result) return;
+      if (!result.ok) {
+        if (result.error === 'storage') toast({ variant: 'destructive', title: 'Couldn\u2019t save SMS', description: result.message });
+        return;
+      }
+      const { added } = result.counts;
+      if (added === 0) return;
+      toast({
+        title: added === 1 ? '1 bank SMS to review' : `${added} bank SMS to review`,
+        description: 'Nothing is added until you approve it.',
+        action: <ToastAction altText="Review bank SMS" onClick={() => navigate('/settings/sms-import')}>Review</ToastAction>,
+      });
+    };
+    void sync();
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') void sync();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => document.removeEventListener('visibilitychange', onVisible);
+  }, [isReady, isLocked, autoSync, navigate]);
 
   // Suppress the month-end review auto-open while the app isn't ready, the
   // lock screen is up, or first-launch onboarding is running.
@@ -97,6 +130,7 @@ function AppLayout({ quarantined }: { quarantined: QuarantineReport[] }) {
           <Route path="/settings/backup" component={BackupRestore} />
           <Route path="/settings/savings" component={SavingsGoals} />
           <Route path="/settings/changelog" component={Changelog} />
+          <Route path="/settings/sms-import" component={SmsImport} />
           <Route path="/settings" component={Settings} />
           <Route component={NotFound} />
         </Switch>
@@ -154,15 +188,17 @@ function App() {
       <SecurityProvider>
         <BackupProvider>
           <FabProvider>
-            <MonthEndReviewProvider>
-              <TooltipProvider>
-                <WouterRouter base={routerBase}>
-                  <AppLayout quarantined={startup.load.quarantined} />
-                </WouterRouter>
-                <AppToaster />
-                <StorageErrorNotifier />
-              </TooltipProvider>
-            </MonthEndReviewProvider>
+            <SmsImportProvider>
+              <MonthEndReviewProvider>
+                <TooltipProvider>
+                  <WouterRouter base={routerBase}>
+                    <AppLayout quarantined={startup.load.quarantined} />
+                  </WouterRouter>
+                  <AppToaster />
+                  <StorageErrorNotifier />
+                </TooltipProvider>
+              </MonthEndReviewProvider>
+            </SmsImportProvider>
           </FabProvider>
         </BackupProvider>
       </SecurityProvider>

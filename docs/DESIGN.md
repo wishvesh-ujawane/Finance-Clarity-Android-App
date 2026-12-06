@@ -181,6 +181,9 @@ Rules:
 | Take-home pay (D12) | Take-home |
 | Outstanding card amount | On your card |
 | Card purchase added from a bill (D12) | Untracked card spending |
+| SMS from a bank or card issuer read for import (D13) | Bank SMS |
+
+- **SMS import terms (D13):** "bank SMS", "To review", "Matched to entries you added", "Same entry", "Add as new", "Review & edit", "Ignore", "Sync now". Do not say "scan", "parse", or "auto-import" in the UI.
 
 - **Dates:** `5 Nov 2026` in lists and forms; group headers use `Today`, `Yesterday`, then `Wed, 4 Nov`. **Months:** `November 2026` in pickers; `Nov 2026` where space is tight.
 - **Buttons** name the outcome: "Add Expense", "Save Changes", "Copy to December", "Restore backup" — never "OK" or "Submit".
@@ -493,7 +496,7 @@ Five top-level destinations, in this fixed order:
 4. **Analysis**: Overview / Planning / Trends
 5. **Settings**: management hub → Profile (avatar button: Google account, Security), Categories, Recurring expenses, Savings, Backup & Restore, Send feedback, What's New
 
-SMS destinations are removed from navigation and settings (PRD FR-10).
+SMS import is a Settings sub-page (`/settings/sms-import`), reached from a row in the Settings finance-management card (§13.8, §13.18). It is not a top-level destination (PRD FR-10, D13).
 
 ### 6.2 Bottom navigation (mobile)
 
@@ -578,7 +581,7 @@ Priority order: **lock screen → onboarding → month-end review prompt**. Only
 | Single field | Inline under the field |
 | Whole form / sheet | Error banner at top of the sheet |
 | Whole screen or data source | Error banner at top of the page content |
-| Background operation (backup, recurring processing, export) | Toast (persistent until dismissed) + status line in the related settings row |
+| Background operation (backup, recurring processing, export, SMS auto sync) | Toast (persistent until dismissed) + status line in the related settings row |
 | Unreadable local data at startup | Full-screen message. Do **not** offer actions that overwrite data without an explicit confirmation |
 
 ### 8.3 Context table
@@ -593,6 +596,7 @@ Priority order: **lock screen → onboarding → month-end review prompt**. Only
 | Recurring | Inline "Adding due expenses…" status if noticeable | "No recurring expenses" + example ("rent, EMIs, SIPs") | Report failure; never duplicate |
 | Backup / restore | Step messages, determinate where possible | "No backup found in your Google Drive" | Local data untouched; say so explicitly |
 | Import / export | Busy action | "No records in this range" | Invalid rows, skipped duplicates, share failure, each stated with counts |
+| SMS import | "Checking SMS access…"; "Syncing…" on the button | "Nothing to review" | Denied access with steps; "Last sync didn't finish" with Sync now; save failures say nothing was saved; pending SMS kept |
 | Unlock | Biometric "Checking…" | — | Wrong PIN message; cooldown countdown; reset warning |
 
 ---
@@ -747,11 +751,11 @@ FAB: menu mode (Expense, Income, Pay card bill, Budget, Save).
 4. Result summary line ("42 transactions · −₹38,450") that describes exactly the records shown.
 5. Date-grouped list (§5.7).
 
-FAB: menu mode (Expense, Income, Pay card bill, Budget, Save). Export labels state the exact range exported (PRD FR-02). The **Select** toggle and bulk move follow §5.24. The Spending summary is needs + wants.
+FAB: menu mode (Expense, Income, Pay card bill, Budget, Save). Export labels state the exact range exported (PRD FR-02). The **Select** toggle and bulk move follow §5.24. The Spending summary is needs + wants. When bank SMS wait for review, an info banner ("N bank SMS wait(s) for your review.") links to SMS import (§13.18, D13).
 
 ### 13.5 Transaction sheet (entry)
 
-Title → type toggle (Expense / Income / Save, plus **Card bill** for new entries, which opens the card sheet) → for Income, kind chips **Income / Refund / payback / From savings** with a one-line hint → amount + calculator → category grid (filtered by kind) → date → note → **Paid with credit card** checkbox (Expense only; label plus one-line explanation; whole row is the 48 px tap target) → typed submit ("Add Refund", "Move from Savings" for the new kinds). Editing a card bill payment shows a short note instead of the checkbox. Editing adds the delete icon in the header. All rules from §5.14 and §7 apply.
+Title → type toggle (Expense / Income / Save, plus **Card bill** for new entries, which opens the card sheet) → for Income, kind chips **Income / Refund / payback / From savings** with a one-line hint → amount + calculator → category grid (filtered by kind) → date → note → **Paid with credit card** checkbox (Expense only; label plus one-line explanation; whole row is the 48 px tap target) → typed submit ("Add Refund", "Move from Savings" for the new kinds). Editing a card bill payment shows a short note instead of the checkbox. Editing adds the delete icon in the header. All rules from §5.14 and §7 apply. The sheet also has a **Review bank SMS** mode, opened from SMS import (§13.18).
 
 ### 13.6 Budgets
 
@@ -778,7 +782,7 @@ Share exports the Overview pane as an image. Failures surface as a visible error
 
 ### 13.8 Settings
 
-Grouped list cards with section labels: **Manage** (Categories, Recurring expenses, Savings, **Monthly review** — a sheet listing recent months with their review state, which opens the review again, D12), **Privacy & Data** (Backup & Restore), **Support** (Send feedback, What's New). The app version and a single-line footer go at the bottom. Each row shows live status (§5.8).
+Grouped list cards with section labels: **Manage** (Categories, Recurring expenses, Savings, **Monthly review** — a sheet listing recent months with their review state, which opens the review again, D12; **SMS import** — subtitle "N bank SMS to review", or "Add transactions from bank SMS after you approve them." when none wait, D13), **Privacy & Data** (Backup & Restore), **Support** (Send feedback, What's New). The app version and a single-line footer go at the bottom. Each row shows live status (§5.8).
 
 The page header's right control is a round **profile button** (§5.21, 44 px target) that opens Profile (§13.17). Its accessible name says whether Google is connected ("Profile and security, signed in as {name}" or "…, not signed in"). Security moved from the Privacy & Data card into Profile (owner request, 2026-11-14).
 
@@ -840,6 +844,31 @@ Settings sub-page (`/settings/profile`), opened from the profile button on Setti
    - **States:** the pressed button shows "Signing in…", "Refreshing…", or "Disconnecting…", and all account buttons are disabled while it runs or while a backup, restore, or Drive check is running. Success shows a status line ("Signed in as…", "Profile updated from Google.", "Switched to…", "Google disconnected…"). Errors show an inline alert that says the data on the phone is safe. Offline is detected before starting. Cancelling the Google prompt shows nothing. Raw Google error codes are never shown.
 2. **Security** section: one settings row ("App Lock & Security", live lock and biometric status) to `/settings/security` (§13.12). It is always available, because app lock never needs Google (API.md §3.1).
 
+### 13.18 SMS import
+
+Settings sub-page (`/settings/sms-import`, PRD FR-10, D13). Built from the page header, card, button, checkbox, confirmation dialog (§5.15), empty state (§5.18), and toast patterns. No new components or tokens.
+
+1. **Access card** ("Add transactions from bank SMS", with one line saying only bank SMS are read, nothing is added until approved, and duplicates are skipped). Its content depends on the state:
+
+| State | Shows |
+|---|---|
+| Checking | "Checking SMS access…" with a small spinner |
+| Unsupported (browser) | "SMS import works only in the Fiscal Focus Android app." SMS already synced can still be reviewed |
+| Prompt | Primary **Allow SMS access**. Android asks once; if access is granted, a sync starts at once. Closing the dialog is not an error |
+| Denied | "SMS access is off." with the steps (Android settings → Permissions → SMS → Allow) and **Open Android settings** |
+| Granted | **Sync now** ("Syncing…" and disabled while running) and "Last synced {time}. Syncs on its own each time you open the app." ("Not synced yet" before the first sync) |
+
+2. **Notice** under the card after an action: success (success tint, `role="status"`), for example "Added 3 entries." or "Synced. No new bank SMS.", or error (danger tint, `role="alert"`), for example "Last sync didn't finish. …". Each has **Dismiss**.
+3. **To review (N)**: one card per SMS, newest first: checkbox, title (payee or kind), amount in money colors, sender and date line, and "{kind} · {category}" (kinds: Bank payment, Card purchase, Card bill payment, Refund, Money in). Actions: **Review & edit** and **Ignore** (confirmation dialog: the SMS won't be added and won't come back). **Select all** / **Clear selection** selects rows without a possible match.
+4. **Possible match** box inside a row (warning tint, icon plus text): "Looks like "{note}" ({amount}, {date}) that you already added." with **Same entry** (link the SMS to it) and **Add as new**.
+5. **Empty state**: "Nothing to review".
+6. **Matched to entries you added (N)**: collapsible list showing which entry each SMS was matched to ("Entry was deleted" if it is gone), each with **Undo**, which returns the SMS to To review.
+7. **Sticky bar** above the bottom navigation while rows are selected: **Add N selected**, busy while saving.
+
+After an automatic sync that finds new SMS, a toast says "N bank SMS to review" with a **Review** action. A failed automatic save shows a destructive toast. Nothing is shown while the app is locked.
+
+**Review bank SMS mode of the entry sheet.** **Review & edit** opens the transaction sheet (§13.5) prefilled from the SMS, titled "Review bank SMS", with a box showing the bank, date, and the SMS text as plain text. The Card bill option is not offered in this mode. All fields can be changed and normal validation applies (§7). The submit button reads **Approve and add**. On a save error the sheet stays open with values intact, and the SMS stays in To review. Closing the sheet changes nothing.
+
 ---
 
 ## 14. Governance
@@ -869,6 +898,6 @@ Recorded so they are fixed deliberately, not copied. None of these is authorized
 | G11 | Touch targets | **Resolved 2026-11-13.** Buttons, inputs, chips, tabs, switches, sheet and dialog close buttons, and icon actions have a 48 px hit area (`tap-target` utility or `min-h-12`). E2E UI-AUDIT checks every screen and sheet at 320/360/412 px. Exception pending approval: dense 7-column grids (Trends calendar and weekday heatmap, category icon picker), marked `data-dense-grid` | 48 px hit area (§12.3) |
 | G12 | Layering | **Resolved 2026-11-06.** Nothing else is rendered while the lock screen is shown | Lock screen topmost (§4.4) |
 | G13 | Hard-coded colors | **Resolved 2026-11-13.** Components use semantic tokens; charts use `hsl(var(--token))`. Remaining literals are data or brand: category colors and the category palette, the §2.5 fallback indigo, decorative confetti colors, and the Google Drive and WhatsApp brand marks | Semantic tokens only (§2) |
-| G14 | SMS | **Resolved 2026-11-11.** SMS settings row and route removed; the old route renders Not Found | Removed (PRD FR-10, §6.1) |
+| G14 | SMS | **Superseded 2026-12-06 (D13).** The SMS removal (2026-11-11) was replaced by SMS import: a Settings row and `/settings/sms-import` (§13.18). The old `/settings/sms-auto-import` route still renders Not Found. Needs a device check | SMS import as a Settings destination (PRD FR-10, §6.1, §13.18) |
 | G15 | Disabled submit | **Resolved 2026-11-12.** The entry sheet shows what is missing (amount, category) under the disabled button | Visible hint (§5.12, §7.2) |
 | G16 | Share errors | **Resolved 2026-11-12.** Analysis share failure shows a toast; cancelling the share sheet shows nothing | Visible error (§13.7) |

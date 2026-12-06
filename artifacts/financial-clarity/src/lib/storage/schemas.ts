@@ -1,14 +1,16 @@
 /**
  * Entity validators (DATABASE §6.1): one type guard per entity, shared by
- * storage reads and backup restore.
+ * storage reads, backup restore, and platform results.
  */
 import type {
   Budget,
   BudgetPlan,
   Category,
   MonthReconciliation,
+  ParsedSms,
   RecurringExpense,
   SavingsGoal,
+  SmsMessage,
   Transaction,
 } from '@/lib/types';
 
@@ -132,6 +134,55 @@ export function isValidSavingsGoalEntry(value: unknown): value is SavingsGoalEnt
     typeof value.annual === 'number' &&
     Number.isFinite(value.annual) &&
     (value.createdAt === undefined || typeof value.createdAt === 'string')
+  );
+}
+
+const SMS_PAYMENT_METHODS = new Set(['bank', 'credit-card', 'credit-card-payment']);
+const SMS_REASONS = new Set(['purchase', 'refund', 'salary', 'card-payment', 'transfer', 'unknown']);
+const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
+
+function isNullableString(value: unknown): value is string | null {
+  return value === null || typeof value === 'string';
+}
+
+/** A stored SMS item (pending or handled). Same shape as earlier releases, plus optional `linkKind`. */
+export function isValidParsedSms(value: unknown): value is ParsedSms {
+  return (
+    isObject(value) &&
+    typeof value.smsId === 'string' &&
+    typeof value.fingerprint === 'string' &&
+    value.fingerprint.length > 0 &&
+    typeof value.senderId === 'string' &&
+    typeof value.amount === 'number' &&
+    Number.isFinite(value.amount) &&
+    value.amount > 0 &&
+    (value.direction === 'debit' || value.direction === 'credit') &&
+    isNullableString(value.merchant) &&
+    isNullableString(value.accountTail) &&
+    typeof value.paymentMethod === 'string' &&
+    SMS_PAYMENT_METHODS.has(value.paymentMethod) &&
+    isNullableString(value.txnRef) &&
+    typeof value.timestamp === 'number' &&
+    Number.isFinite(value.timestamp) &&
+    typeof value.dateISO === 'string' &&
+    DATE_PATTERN.test(value.dateISO) &&
+    isNullableString(value.suggestedCategoryId) &&
+    typeof value.reason === 'string' &&
+    SMS_REASONS.has(value.reason) &&
+    typeof value.rawBody === 'string' &&
+    (value.linkKind === undefined || value.linkKind === 'added' || value.linkKind === 'matched')
+  );
+}
+
+/** One SMS from the native inbox reader (platform boundary). */
+export function isValidSmsMessage(value: unknown): value is SmsMessage {
+  return (
+    isObject(value) &&
+    typeof value.id === 'string' &&
+    typeof value.sender === 'string' &&
+    typeof value.body === 'string' &&
+    typeof value.timestamp === 'number' &&
+    Number.isFinite(value.timestamp)
   );
 }
 
