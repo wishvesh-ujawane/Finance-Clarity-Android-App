@@ -48,7 +48,9 @@ Top to bottom:
 4. **Possible match** box (warning tint) — "Looks like … that you already
    added" with **Same entry** and **Add as new**.
 5. **Matched to entries you added (N)** — collapsible, each with **Undo**.
-6. **Add N selected** — sticky bar while rows are selected.
+6. **Sticky bar** while rows are selected: **Ignore N** (with confirmation)
+   and **Add N selected**. The page adds bottom space so the bar never covers
+   the last row.
 
 ## Trigger / entry points
 - Route `/settings/sms-import`; Settings row "SMS import" (subtitle "N bank
@@ -83,6 +85,8 @@ Top to bottom:
 - **Review & edit** — opens the entry sheet in "Review bank SMS" mode
   (shows the SMS text; button "Approve and add"); normal validation applies.
 - **Ignore** — the SMS is never offered again.
+- **Ignore N** (sticky bar) — after confirmation, `ignoreSms` drops every
+  selected SMS at once; none are added and none come back in later syncs.
 - **Same entry / Add as new** — link to the entry already added, or add a new
   one.
 - **Undo** — unlinks a match; the SMS returns to To review. SMS added as new
