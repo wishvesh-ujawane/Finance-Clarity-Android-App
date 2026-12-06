@@ -34,6 +34,7 @@ interface SecurityContextType {
   changePin: (currentPin: string, newPin: string) => Promise<boolean>;
   enableBiometric: () => Promise<boolean>;
   disableBiometric: () => void;
+  setBlockScreenshots: (enabled: boolean) => void;
   openBiometricEnrollment: () => Promise<boolean>;
   disableAppLock: (currentPin: string) => Promise<boolean>;
   unlockWithPin: (pin: string) => Promise<boolean>;
@@ -66,14 +67,16 @@ export function SecurityProvider({ children }: { children: ReactNode }) {
     setBiometricReason(status.reason);
   }, []);
 
-  // Hide app content from Recents and screenshots whenever the app lock is on.
+  // Hide app content from Recents and screenshots only when the user turned on
+  // "Block screenshots" (opt-in since ADR-0014); the setting exists only while the lock is on.
   const isAppLockEnabled = Boolean(settings);
+  const isScreenSecure = settings?.blockScreenshots === true;
   useEffect(() => {
     if (!isReady) return;
     // Best effort: in the browser this is unsupported, and on failure the
     // lock itself still protects the app.
-    void setScreenSecure(isAppLockEnabled);
-  }, [isReady, isAppLockEnabled]);
+    void setScreenSecure(isScreenSecure);
+  }, [isReady, isScreenSecure]);
 
   useEffect(() => {
     void refreshBiometricState();
@@ -223,6 +226,17 @@ export function SecurityProvider({ children }: { children: ReactNode }) {
     setSettings(next);
   }, [settings]);
 
+  const setBlockScreenshots = useCallback((enabled: boolean) => {
+    if (!settings) return;
+    const { blockScreenshots: _previous, ...rest } = settings;
+    const next: SecuritySettings = enabled
+      ? { ...rest, blockScreenshots: true, updatedAt: Date.now() }
+      : { ...rest, updatedAt: Date.now() };
+    const result = saveSecuritySettings(next);
+    if (!result.ok) throw new Error(result.message);
+    setSettings(next);
+  }, [settings]);
+
   const openBiometricEnrollment = useCallback(async () => {
     const opened = await openBiometricEnrollmentSettings();
     if (opened) {
@@ -300,13 +314,14 @@ export function SecurityProvider({ children }: { children: ReactNode }) {
     changePin,
     enableBiometric,
     disableBiometric,
+    setBlockScreenshots,
     openBiometricEnrollment,
     disableAppLock,
     unlockWithPin,
     unlockWithBiometric,
     lockNow,
     resetAllData,
-  }), [settings, isReady, isLocked, biometricAvailable, biometricReason, setupPin, changePin, enableBiometric, disableBiometric, openBiometricEnrollment, disableAppLock, unlockWithPin, unlockWithBiometric, lockNow, resetAllData]);
+  }), [settings, isReady, isLocked, biometricAvailable, biometricReason, setupPin, changePin, enableBiometric, disableBiometric, setBlockScreenshots, openBiometricEnrollment, disableAppLock, unlockWithPin, unlockWithBiometric, lockNow, resetAllData]);
 
   return <SecurityContext.Provider value={value}>{children}</SecurityContext.Provider>;
 }

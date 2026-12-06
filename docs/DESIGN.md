@@ -808,7 +808,7 @@ Two cards, **Goal savings** and **Emergency fund**. Each has monthly and annual 
 
 Reached from Profile (§13.17); the back button returns to Profile.
 
-- App lock switch → PIN setup/change (requires current PIN) → biometrics switch (with unavailable-reason caption when unsupported) → lock-on-background switch.
+- App lock switch → PIN setup/change (requires current PIN) → biometrics switch (with unavailable-reason caption when unsupported) → "Block screenshots" switch (off by default; caption states that it also hides the app in recent apps; shown only while the lock is on, ADR-0014) → lock-on-background switch.
 - A persistent info note: "App lock hides your data on screen. It doesn't encrypt stored data."
 
 ### 13.13 Backup and restore

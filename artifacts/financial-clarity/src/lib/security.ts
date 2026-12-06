@@ -17,6 +17,8 @@ export interface SecuritySettings {
   failedAttempts?: number;
   /** Epoch ms until which PIN entry is refused. Absent means no cooldown. */
   cooldownUntil?: number;
+  /** Blocks screenshots and hides the app in Recents (Android FLAG_SECURE). Absent means off. */
+  blockScreenshots?: boolean;
 }
 
 function isObject(value: unknown): value is Record<string, unknown> {
@@ -59,17 +61,20 @@ export function loadSecuritySettings(): SecuritySettings | null {
     const raw = localStorage.getItem(SECURITY_STORAGE_KEY);
     if (!raw) return null;
     const parsed: unknown = JSON.parse(raw);
-    return isValidSettings(parsed) ? withValidLockout(parsed) : null;
+    return isValidSettings(parsed) ? withValidOptionalFields(parsed) : null;
   } catch {
     return null;
   }
 }
 
-// A damaged attempt counter must never disable the lock, so invalid optional
-// lockout fields are dropped instead of rejecting the whole settings object.
-function withValidLockout(settings: SecuritySettings): SecuritySettings {
-  const { failedAttempts, cooldownUntil, ...rest } = settings;
+// A damaged optional field must never disable the lock, so invalid optional
+// fields are dropped instead of rejecting the whole settings object.
+function withValidOptionalFields(settings: SecuritySettings): SecuritySettings {
+  const { failedAttempts, cooldownUntil, blockScreenshots, ...rest } = settings;
   const next: SecuritySettings = { ...rest };
+  if (blockScreenshots === true) {
+    next.blockScreenshots = true;
+  }
   if (typeof failedAttempts === 'number' && Number.isInteger(failedAttempts) && failedAttempts > 0) {
     next.failedAttempts = failedAttempts;
   }

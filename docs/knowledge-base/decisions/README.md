@@ -24,3 +24,4 @@ Rules:
 - [0011-google-profile-photo-host.md](./0011-google-profile-photo-host.md) — Allow loading the user's Google profile photo from `https://*.googleusercontent.com`; other hosts fall back to the initial.
 - [0012-money-groups-take-home-card-matching.md](./0012-money-groups-take-home-card-matching.md) — Needs/wants/commitment/savings kinds, spending = needs + wants, refunds and money from savings, take-home presets, card bill matching, backup v7 (D12).
 - [0013-sms-transaction-import.md](./0013-sms-transaction-import.md) — Read-only SMS import with `READ_SMS`: approval before any entry, reconciliation with entries already added, automatic duplicate handling; legacy SMS keys reused (D13, supersedes the SMS removal in D5).
+- [0014-optional-screenshot-blocking.md](./0014-optional-screenshot-blocking.md) — `FLAG_SECURE` becomes an opt-in "Block screenshots" switch (off by default) instead of always on with the app lock.

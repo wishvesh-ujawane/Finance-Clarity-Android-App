@@ -71,7 +71,7 @@ The stack below is mostly what already exists. The recommendation is to **keep i
 | `@capgo/capacitor-native-biometric` | Optional biometric unlock |
 | `@codetrix-studio/capacitor-google-auth` | Google sign-in for Drive authorization only |
 | ~~`@capacitor-firebase/app`, `@capacitor-firebase/crashlytics`~~ | **Removed 2026-11-12 (D9).** The app sends no crash diagnostics |
-| Local `ScreenSecurity` plugin (`android/app/.../ScreenSecurityPlugin.java`) | Sets `FLAG_SECURE` while the app lock is enabled (§15.3) |
+| Local `ScreenSecurity` plugin (`android/app/.../ScreenSecurityPlugin.java`) | Sets `FLAG_SECURE` while the app lock is enabled and the user turned on "Block screenshots" (§15.3, ADR-0014) |
 | Local `SmsInbox` plugin (`android/app/.../SmsInboxPlugin.java`) | Reads the SMS inbox, read-only, for SMS import (PRD FR-10, D13, ADR-0013). Never sends, deletes, or changes SMS |
 
 ### 2.3 Explicitly not used in the MVP
@@ -624,7 +624,7 @@ If AI is ever approved (Future), it must:
 | Secrets | None in source. Keystore and `google-services.json` are gitignored |
 | Dependencies | `.npmrc` release-age gate, committed lockfile, pre-release dependency audit, removal of unused packages |
 | Encryption at rest | **Deferred** (PRD FR-11, D7). The app says storage is not encrypted |
-| Recents/screenshot privacy | **Owner decision 2026-11-06:** `FLAG_SECURE` is set while the app lock is enabled, so the app is blank in the recent-apps screen and screenshots are blocked. It is cleared when the lock is disabled |
+| Recents/screenshot privacy | **Owner decision 2026-12-06 (ADR-0014), replacing the 2026-11-06 decision:** `FLAG_SECURE` is opt-in. It is set only while the app lock is enabled **and** the user turned on "Block screenshots" in Security (off by default). Then the app is blank in the recent-apps screen and screenshots and screen recording are blocked. It is cleared when the setting or the lock is turned off |
 
 ---
 

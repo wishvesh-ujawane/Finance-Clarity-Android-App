@@ -9,8 +9,9 @@ import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 
 /**
- * Sets FLAG_SECURE while the app lock is enabled, so financial screens are
- * blank in the recent-apps screen and cannot be captured in screenshots.
+ * Sets FLAG_SECURE while the app lock and the opt-in "Block screenshots" setting
+ * are on, so financial screens are blank in the recent-apps screen and cannot be
+ * captured in screenshots.
  */
 @CapacitorPlugin(name = "ScreenSecurity")
 public class ScreenSecurityPlugin extends Plugin {

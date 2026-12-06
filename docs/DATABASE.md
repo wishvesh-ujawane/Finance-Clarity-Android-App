@@ -218,6 +218,7 @@ The key exists only while a PIN is enabled.
 | `updatedAt` | `epoch_ms` | No | Last change |
 | `failedAttempts` | `int` ≥ 0 | Yes | **MVP-cleanup; implemented 2026-11-06.** Persisted so restarting the app does not reset the cooldown (ARCHITECTURE §9.2). Absent means `0`. Invalid values are ignored, never treated as "lock disabled" |
 | `cooldownUntil` | `epoch_ms` | Yes | **MVP-cleanup; implemented 2026-11-06.** Absent means no active cooldown |
+| `blockScreenshots` | `bool` | Yes | **Owner decision 2026-12-06 (ADR-0014).** `true` turns on Android `FLAG_SECURE` (screenshots blocked, app hidden in Recents). Absent or any value other than `true` means off. Invalid values are ignored, never treated as "lock disabled" |
 
 ### 4.9 `backup_preferences` — Drive backup state (singleton)
 
@@ -552,7 +553,7 @@ Migrations (registered in `src/lib/storage/local-migrations.ts`, ADR 0006):
 | 2 | Make `budgets.month` required. A legacy budget without a month gets the current month, which matches today's behavior when the data loads. If this creates a duplicate (`categoryId`, `month`), keep the row that already had a month and **quarantine** the other one. Never drop it silently | MVP-cleanup |
 | 3 | Reserve the savings correction category and metadata. Refuse migration if an older category or transaction already uses the reserved ID; do not overwrite it | Owner-approved savings reconciliation |
 
-These changes need **no migration**, because the fields are optional and a missing value means the default: `transactions.recurringRuleId` and `recurringMonth`, `security_settings.failedAttempts` and `cooldownUntil`, and ignoring `backup_preferences.signedInEmail`.
+These changes need **no migration**, because the fields are optional and a missing value means the default: `transactions.recurringRuleId` and `recurringMonth`, `security_settings.failedAttempts`, `cooldownUntil`, and `blockScreenshots`, and ignoring `backup_preferences.signedInEmail`.
 
 These existing migrations that run when data loads stay as they are:
 
