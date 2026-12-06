@@ -146,3 +146,21 @@ describe('failed-attempt cooldown', () => {
     expect(loadSecuritySettings()).toEqual(settings);
   });
 });
+
+describe('block screenshots setting', () => {
+  beforeEach(() => {
+    localStorage.clear();
+  });
+
+  it('is off when missing or damaged and never disables the lock', async () => {
+    const settings = await createSecuritySettings('1234');
+    expect(saveSecuritySettings(settings)).toEqual({ ok: true });
+    expect(loadSecuritySettings()?.blockScreenshots).toBeUndefined();
+
+    localStorage.setItem('financial-clarity:security', JSON.stringify({ ...settings, blockScreenshots: 'yes' }));
+    expect(loadSecuritySettings()).toEqual(settings);
+
+    expect(saveSecuritySettings({ ...settings, blockScreenshots: true })).toEqual({ ok: true });
+    expect(loadSecuritySettings()?.blockScreenshots).toBe(true);
+  });
+});

@@ -109,7 +109,7 @@ Client-side checks protect the user experience and data integrity. **They are no
 | Biometric | Android BiometricPrompt through `@capgo/capacitor-native-biometric`. The plugin allows up to 3 attempts per prompt (`maxAttempts: 3`). The PIN is always the fallback |
 | Cooldown | Every fifth consecutive failure starts a cooldown of 30 s, then 1 min, 5 min, and 15 min (maximum). The state is saved, so a restart does not reset it. PIN and biometric unlock are both refused during a cooldown. A success clears the count |
 | Background lock | `appStateChange` starts a timer. The app locks on return after `lockTimeoutMs` (default 30 000 ms) |
-| Screen privacy | `FLAG_SECURE` is on while the lock is enabled (owner decision, 2026-11-06) |
+| Screen privacy | `FLAG_SECURE` is on only while the lock is enabled and `blockScreenshots` is `true`; off by default (owner decision 2026-12-06, ADR-0014, replacing 2026-11-06) |
 | Forgotten PIN | After an explicit warning, delete every `financial-clarity:` key. Remote backups are not touched |
 
 ### 3.4 Google OAuth
@@ -309,6 +309,7 @@ Storage keys are frozen. The full catalogue is in DATABASE §3.
 | `unlockWithPin` | `pin` | `boolean` | Result with `auth.wrong_pin` (including attempts left) or `auth.cooldown` (including `cooldownUntil`) |
 | `unlockWithBiometric` | — | `boolean` | Result with `biometric.*` or `auth.cooldown` |
 | `enableBiometric` / `disableBiometric` / `openBiometricEnrollment` | — | `boolean` or void | Result with a `capability` code |
+| `setBlockScreenshots` | `enabled` | void; throws if the save fails, and state is unchanged | Result with `storage.*` |
 | `lockNow` | — | void | void |
 | `resetAllData` | — | void | Result. Only after the explicit warning |
 

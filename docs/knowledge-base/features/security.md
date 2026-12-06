@@ -2,7 +2,7 @@
 id: feature-security
 title: Security (PIN + biometric lock)
 date: 2026-06-28
-updated: 2026-11-06
+updated: 2026-12-06
 status: current
 scope: [financial-clarity]
 related:
@@ -55,9 +55,12 @@ holds lock state, PIN hash, biometric-enabled flag, and unlock helpers.
   consecutive failure starts a cooldown of 30 s, then 1 min, 5 min, and 15 min
   (maximum). PIN and biometric unlock are refused during a cooldown. A
   successful unlock clears both fields.
-- **Recents and screenshots** — while the app lock is enabled, the local
-  `ScreenSecurity` plugin sets Android `FLAG_SECURE`: the app is blank in the
-  recent-apps screen and screenshots are blocked. Disabling the lock clears it.
+- **Recents and screenshots** — opt-in since 2026-12-06 (ADR-0014). While the
+  app lock is enabled, the Security screen shows a **Block screenshots**
+  switch (off by default, stored as `blockScreenshots`). When it is on, the
+  local `ScreenSecurity` plugin sets Android `FLAG_SECURE`: the app is blank in
+  the recent-apps screen and screenshots and screen recording are blocked.
+  Turning the switch or the lock off clears it.
 
 ## Edge cases
 - Biometric unavailable: option is hidden / disabled and the user can only use

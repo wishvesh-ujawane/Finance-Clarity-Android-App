@@ -35,7 +35,7 @@ the core document wins.
 | `/analysis` | Analysis | Overview (same budget summary as Budgets), safe-to-spend, projections with "Insufficient history", Trends (category changes and top-5 category trend), drilldowns, image share |
 | `/settings` | Settings hub | Round profile button (top right), links to the pages below, and Monthly review (redo any recent month, D12) |
 | `/settings/profile` | Profile | Google name, email, and photo (read-only; Refresh from Google), sign in and Disconnect, link to Security. Works signed out |
-| `/settings/security` | Security | Reached from Profile. PIN (salted hash) and biometric lock, escalating cooldown, `FLAG_SECURE` while the lock is on |
+| `/settings/security` | Security | Reached from Profile. PIN (salted hash) and biometric lock, escalating cooldown, opt-in "Block screenshots" switch (`FLAG_SECURE`, off by default, ADR-0014) |
 | `/settings/recurring` | Recurring expenses | Rules with pause/resume; generation runs after unlock and on resume |
 | `/settings/categories` | Categories | Kinds Needs / Wants / Commitment / Savings / Income (own savings categories allowed, D12); active/inactive status; used or reserved categories cannot be deleted; a category with an active recurring rule cannot be made inactive |
 | `/settings/backup` | Backup & restore | Google Drive backup (`drive.file` scope), restore with preview, CSV import/export |
@@ -89,6 +89,7 @@ packages, `date-fns`, `zod`, `react-hook-form`.
 | 2026-12-06 | D12: needs / wants / commitments / savings; spending = needs + wants; refunds and money from savings; take-home budget presets; card bill matching; Today card; bulk move; redo monthly review; CSV payment method; backup v7; reconciliation rounding (committed as `e328e9c`) | ADR-0012; [features/money-groups-and-plans.md](./knowledge-base/features/money-groups-and-plans.md) |
 | 2026-12-06 | Dashboard redesign in the Fiscal Focus style; budget plan panel folds once budgets are set; refreshed screenshots (`feature/dashboard-redesign`, not pushed) | DESIGN §5.22, §5.25, §13.3; [features/dashboard.md](./knowledge-base/features/dashboard.md) |
 | 2026-12-06 | D13: owner override of D5/FR-10 — read-only SMS import (`READ_SMS`, local `SmsInbox` plugin), approval before any entry, reconciliation with entries already added, automatic duplicates; legacy SMS keys reused (uncommitted) | ADR-0013; [features/sms-import.md](./knowledge-base/features/sms-import.md) |
+| 2026-12-06 | Screenshots allowed by default; `FLAG_SECURE` becomes an opt-in "Block screenshots" switch in Security (`feature/optional-screenshot-block`) | ADR-0014; [features/security.md](./knowledge-base/features/security.md) |
 
 Full line-by-line history: [knowledge-base/CHANGELOG.md](./knowledge-base/CHANGELOG.md).
 

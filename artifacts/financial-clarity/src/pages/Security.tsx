@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link } from 'wouter';
-import { ArrowLeft, ExternalLink, Fingerprint, KeyRound, ShieldCheck, ShieldOff } from 'lucide-react';
+import { ArrowLeft, ExternalLink, EyeOff, Fingerprint, KeyRound, ShieldCheck, ShieldOff } from 'lucide-react';
 import { useSecurity } from '@/context/SecurityContext';
 import { PinSetupDialog, type PinDialogMode } from '@/components/PinSetupDialog';
 import { Switch } from '@/components/ui/switch';
@@ -16,6 +16,7 @@ export default function Security() {
     changePin,
     enableBiometric,
     disableBiometric,
+    setBlockScreenshots,
     openBiometricEnrollment,
     disableAppLock,
   } = useSecurity();
@@ -113,6 +114,16 @@ export default function Security() {
       showError(err instanceof Error ? err.message : 'Could not update biometric settings. Please try again.');
     } finally {
       setIsBiometricBusy(false);
+    }
+  };
+
+  const handleBlockScreenshotsToggle = (checked: boolean) => {
+    if (!settings) return;
+    try {
+      setBlockScreenshots(checked);
+      showMessage(checked ? 'Screenshots are blocked.' : 'Screenshots are allowed.');
+    } catch (err) {
+      showError(err instanceof Error ? err.message : 'Could not update screenshot settings. Please try again.');
     }
   };
 
@@ -229,6 +240,31 @@ export default function Security() {
                     {isEnrollmentOpening ? 'Opening settings' : 'Set up biometrics'}
                   </button>
                 )}
+              </div>
+
+              <div className="rounded-xl border border-border bg-accent/5 px-4 py-3">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex items-start gap-3">
+                    <div className="mt-0.5 text-accent">
+                      <EyeOff size={17} />
+                    </div>
+                    <div>
+                      <p className="text-sm font-semibold text-foreground">Block screenshots</p>
+                      <p className="mt-1 text-xs text-muted-foreground">
+                        {settings?.blockScreenshots
+                          ? 'On. Screenshots and screen recording are blocked, and the app is hidden in recent apps.'
+                          : 'Off. Turn on to block screenshots and hide the app in recent apps.'}
+                      </p>
+                    </div>
+                  </div>
+                  <Switch
+                    checked={Boolean(settings?.blockScreenshots)}
+                    onCheckedChange={handleBlockScreenshotsToggle}
+                    data-testid="security-block-screenshots-toggle"
+                    aria-label="Toggle block screenshots"
+                    className="mt-0.5"
+                  />
+                </div>
               </div>
 
               <button
