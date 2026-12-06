@@ -41,4 +41,10 @@
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
     <uses-permission android:name="android.permission.USE_FINGERPRINT" android:maxSdkVersion="28" />
 
+    <!--
+      Read-only access to bank SMS for transaction import (PRD FR-10, ADR 0013).
+      Google Play restricts this permission; see ADR 0013 before a Play release.
+    -->
+    <uses-permission android:name="android.permission.READ_SMS" />
+
 </manifest>

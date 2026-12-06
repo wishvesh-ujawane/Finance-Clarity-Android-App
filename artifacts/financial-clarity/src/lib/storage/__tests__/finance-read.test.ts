@@ -22,7 +22,10 @@ describe('readFinanceData', () => {
     expect(result).toEqual({
       ok: true,
       quarantined: [],
-      data: { transactions: [], categories: [], budgets: [], recurringExpenses: [], reconciliations: [], budgetPlans: [], savingsGoal: null },
+      data: {
+        transactions: [], categories: [], budgets: [], recurringExpenses: [], reconciliations: [], budgetPlans: [], savingsGoal: null,
+        smsPending: [], smsLinked: {}, smsDismissed: [], smsLastScan: 0,
+      },
     });
     expect(localStorage.length).toBe(0);
   });
@@ -120,5 +123,27 @@ describe('readFinanceData', () => {
     const result = readFinanceData({ quarantine: false });
     expect(result.ok && result.quarantined).toEqual([{ key: 'transactions', invalidCount: 1, preserved: true }]);
     expect(quarantineEntries()).toEqual([]);
+  });
+
+  it('loads SMS state saved by earlier releases and quarantines unreadable SMS items', () => {
+    const sms = {
+      smsId: '1', fingerprint: 'fp-1', senderId: 'HDFCBK', amount: 250, direction: 'debit', merchant: 'Synthetic Mart',
+      accountTail: '1234', paymentMethod: 'bank', txnRef: null, timestamp: 1_780_000_000_000, dateISO: '2026-05-28',
+      suggestedCategoryId: null, reason: 'purchase', rawBody: 'Synthetic SMS',
+    };
+    const rawPending = JSON.stringify([sms, { rawBody: 'old bank message' }]);
+    localStorage.setItem(STORAGE_KEYS.smsPending, rawPending);
+    localStorage.setItem(STORAGE_KEYS.smsLinked, JSON.stringify({ 'fp-2': { ...sms, fingerprint: 'fp-2' } }));
+    localStorage.setItem(STORAGE_KEYS.smsDismissed, '["fp-3"]');
+    localStorage.setItem(STORAGE_KEYS.smsLastScan, '1780000000000');
+
+    const result = readFinanceData();
+
+    expect(result.ok && result.data.smsPending).toEqual([sms]);
+    expect(result.ok && Object.keys(result.data.smsLinked)).toEqual(['fp-2']);
+    expect(result.ok && result.data.smsDismissed).toEqual(['fp-3']);
+    expect(result.ok && result.data.smsLastScan).toBe(1_780_000_000_000);
+    expect(result.ok && result.quarantined).toEqual([{ key: 'smsPending', invalidCount: 1, preserved: true }]);
+    expect(quarantineEntries()[0][1]).toBe(rawPending);
   });
 });

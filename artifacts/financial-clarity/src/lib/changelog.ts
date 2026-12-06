@@ -32,6 +32,9 @@ export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
     date: '2026-12-06',
     version: '1.0.0',
     changes: [
+      { kind: 'new', text: 'Add transactions from bank SMS in Settings \u2192 SMS import. Tap Sync now, and it syncs again each time you open the app.' },
+      { kind: 'new', text: 'Nothing from an SMS is added until you approve it. Use Review & edit to fix the amount, category, or date first.' },
+      { kind: 'new', text: 'Duplicate SMS are skipped, and SMS for entries you already added are matched to them instead of adding twice.' },
       { kind: 'new', text: 'Once a month has budgets, the take-home planner folds to one line. Tap Change plan to open it again.' },
     ],
   },

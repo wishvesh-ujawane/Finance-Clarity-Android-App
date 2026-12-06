@@ -67,7 +67,7 @@ test('[NAV-001] navigate between primary pages and settings sections', async ({
   expect(pageErrors).toEqual([]);
 });
 
-test('[NAV-002] removed SMS route shows Not Found and Settings has no SMS entry', async ({
+test('[NAV-002] SMS import opens from Settings and the old SMS route shows Not Found', async ({
   page,
 }) => {
   await blockGoogleAuthNetwork(page);
@@ -80,7 +80,11 @@ test('[NAV-002] removed SMS route shows Not Found and Settings has no SMS entry'
 
   await page.goto('/settings');
   await expect(page.getByRole('heading', { name: 'Settings' })).toBeVisible();
-  await expect(page.locator('main').getByText(/sms/i)).toHaveCount(0);
+  await page.getByTestId('settings-sms-import-link').click();
+  await expect(page.getByRole('heading', { name: 'SMS import' })).toBeVisible();
+  // The browser build has no SMS reader; review still works there.
+  await expect(page.getByTestId('sms-unsupported')).toBeVisible();
+  await expect(page.getByTestId('sms-empty')).toBeVisible();
 });
 
 test('[TXN-001] reject invalid amounts and persist a valid expense', async ({

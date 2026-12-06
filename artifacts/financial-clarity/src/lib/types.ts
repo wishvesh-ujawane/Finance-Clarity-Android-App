@@ -14,7 +14,7 @@ export interface Transaction {
   recurringRuleId?: string;
   /** Month represented by this recurring occurrence (`YYYY-MM`). */
   recurringMonth?: string;
-  /** Legacy provenance field retained for transaction and backup compatibility. */
+  /** Fingerprint of the bank SMS this entry was added from or matched to (PRD FR-10). */
   sourceSmsFingerprint?: string;
   /** Optional merchant / payee retained with legacy transactions. */
   merchant?: string;
@@ -99,6 +99,45 @@ export interface RecurringExpense {
 export interface SavingsGoal {
   goal: { monthly: number; annual: number; createdAt?: string };
   emergency: { monthly: number; annual: number; createdAt?: string };
+}
+
+/** One SMS read from the phone inbox (platform boundary). Never stored as is. */
+export interface SmsMessage {
+  id: string;
+  sender: string;
+  body: string;
+  /** Epoch ms when the SMS was received. */
+  timestamp: number;
+}
+
+/**
+ * A bank SMS read as a proposed transaction (DATABASE §4.11). Pending items wait
+ * for the user's approval; nothing becomes a transaction without it.
+ */
+export interface ParsedSms {
+  smsId: string;
+  /** SHA-256 of sender, body, and minute. Identity of the SMS across syncs. */
+  fingerprint: string;
+  /** Normalised sender header, for example `HDFCBK`. */
+  senderId: string;
+  /** Positive rupees. */
+  amount: number;
+  direction: 'debit' | 'credit';
+  merchant: string | null;
+  /** Last digits of the account or card, when the SMS shows them. */
+  accountTail: string | null;
+  paymentMethod: 'bank' | 'credit-card' | 'credit-card-payment';
+  /** UPI reference, RRN, or other bank reference. */
+  txnRef: string | null;
+  timestamp: number;
+  /** Local `YYYY-MM-DD` date the SMS was received. */
+  dateISO: string;
+  suggestedCategoryId: string | null;
+  reason: 'purchase' | 'refund' | 'salary' | 'card-payment' | 'transfer' | 'unknown';
+  /** Full SMS text, shown while the item waits for review. Cleared once added. */
+  rawBody: string;
+  /** Set on handled items: `added` became a new entry, `matched` was linked to an existing one. */
+  linkKind?: 'added' | 'matched';
 }
 
 /**

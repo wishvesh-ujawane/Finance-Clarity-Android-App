@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link } from 'wouter';
-import { CalendarCheck, ChevronRight, Cloud, Heart, MessageCircle, PiggyBank, Repeat, Shapes, Sparkles } from 'lucide-react';
+import { CalendarCheck, ChevronRight, Cloud, Heart, MessageCircle, MessageSquareText, PiggyBank, Repeat, Shapes, Sparkles } from 'lucide-react';
 import { useFinance } from '@/context/FinanceContext';
 import { useBackup } from '@/context/BackupContext';
 import { formatAmount } from '@/lib/finance-utils';
@@ -17,7 +17,7 @@ function SectionLabel({ children }: { children: React.ReactNode }) {
 }
 
 export default function Settings() {
-  const { recurringExpenses, savingsGoal } = useFinance();
+  const { recurringExpenses, savingsGoal, pendingSms } = useFinance();
   const { user } = useBackup();
   const [feedbackOpen, setFeedbackOpen] = useState(false);
   const [reviewPickerOpen, setReviewPickerOpen] = useState(false);
@@ -77,6 +77,27 @@ export default function Settings() {
               {recurringExpenses.length === 0
                 ? 'Auto-add rent, EMIs, SIPs, and subscriptions every month.'
                 : `${recurringExpenses.length} configured \u2022 ${activeRecurringCount} active`}
+            </p>
+          </div>
+          <ChevronRight size={16} className="text-muted-foreground flex-shrink-0" />
+        </Link>
+
+        <div className="border-t border-border" />
+
+        <Link
+          href="/settings/sms-import"
+          data-testid="settings-sms-import-link"
+          className="w-full min-h-14 flex items-center gap-3 px-5 py-3 text-left hover:bg-muted/40 transition-colors"
+        >
+          <div className="w-10 h-10 rounded-xl bg-accent/10 text-accent flex items-center justify-center flex-shrink-0">
+            <MessageSquareText size={18} />
+          </div>
+          <div className="flex-1 min-w-0">
+            <p className="text-sm font-medium text-foreground">SMS import</p>
+            <p className="text-xs text-muted-foreground">
+              {pendingSms.length > 0
+                ? `${pendingSms.length} bank SMS to review`
+                : 'Add transactions from bank SMS after you approve them.'}
             </p>
           </div>
           <ChevronRight size={16} className="text-muted-foreground flex-shrink-0" />

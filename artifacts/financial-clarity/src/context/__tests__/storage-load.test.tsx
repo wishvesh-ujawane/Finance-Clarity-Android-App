@@ -15,7 +15,10 @@ describe('FinanceContext storage load', () => {
 
   it('uses the data read by the startup check', () => {
     const load: FinanceLoad = {
-      data: { transactions: [tx], categories: [], budgets: [], recurringExpenses: [], reconciliations: [], budgetPlans: [], savingsGoal: null },
+      data: {
+        transactions: [tx], categories: [], budgets: [], recurringExpenses: [], reconciliations: [], budgetPlans: [], savingsGoal: null,
+        smsPending: [], smsLinked: {}, smsDismissed: [], smsLastScan: 0,
+      },
       quarantined: [],
     };
     const wrapper = ({ children }: { children: ReactNode }) => (
