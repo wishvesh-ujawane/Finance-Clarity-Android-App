@@ -271,10 +271,16 @@ export default function SmsImport() {
     setNotice(result.ok ? { kind: 'success', text: success } : { kind: 'error', text: result.message });
   };
 
+  const ignoreSelected = () => {
+    const count = selected.size;
+    if (count === 0) return;
+    report(ignoreSms([...selected]), count === 1 ? 'Ignored 1 SMS.' : `Ignored ${count} SMS.`);
+  };
+
   const shownError = notice ? null : lastError;
 
   return (
-    <div className="p-4 md:p-6 pb-40 md:pb-8">
+    <div className={cn('p-4 md:p-6', selected.size > 0 ? 'pb-80 md:pb-56' : 'pb-40 md:pb-8')}>
       <div className="mb-6 flex items-center gap-2">
         <Link
           href="/settings"
@@ -467,17 +473,45 @@ export default function SmsImport() {
           style={{ bottom: 'calc(10rem + env(safe-area-inset-bottom))' }}
           data-testid="sms-approve-bar"
         >
-          <div className="flex items-center gap-3 rounded-2xl border border-border bg-card p-3 shadow-lg">
-            <p className="flex-1 text-xs text-muted-foreground">Added with the categories shown. Use Review &amp; edit to change one first.</p>
-            <button
-              type="button"
-              onClick={() => approve([...selected])}
-              disabled={disabled}
-              data-testid="sms-approve-selected"
-              className="min-h-11 flex-shrink-0 rounded-xl bg-accent px-4 text-sm font-semibold text-accent-foreground hover:bg-accent/90 disabled:opacity-40"
-            >
-              Add {selected.size} selected
-            </button>
+          <div className="rounded-2xl border border-border bg-card p-3 shadow-lg">
+            <p className="mb-2 text-xs text-muted-foreground">
+              {selected.size} selected. Added with the categories shown; use Review &amp; edit to change one first.
+            </p>
+            <div className="flex gap-2">
+              <AlertDialog>
+                <AlertDialogTrigger asChild>
+                  <button
+                    type="button"
+                    disabled={disabled}
+                    data-testid="sms-ignore-selected"
+                    className="min-h-11 flex-1 rounded-xl bg-muted px-4 text-sm font-semibold text-foreground hover:bg-muted/80 disabled:opacity-40"
+                  >
+                    Ignore {selected.size}
+                  </button>
+                </AlertDialogTrigger>
+                <AlertDialogContent>
+                  <AlertDialogHeader>
+                    <AlertDialogTitle>Ignore {selected.size === 1 ? '1 SMS' : `${selected.size} SMS`}?</AlertDialogTitle>
+                    <AlertDialogDescription>
+                      {selected.size === 1 ? 'It won\u2019t be added' : 'They won\u2019t be added'}, and {selected.size === 1 ? 'it won\u2019t' : 'they won\u2019t'} come back in later syncs.
+                    </AlertDialogDescription>
+                  </AlertDialogHeader>
+                  <AlertDialogFooter>
+                    <AlertDialogCancel>Cancel</AlertDialogCancel>
+                    <AlertDialogAction onClick={ignoreSelected} data-testid="sms-ignore-selected-confirm">Ignore</AlertDialogAction>
+                  </AlertDialogFooter>
+                </AlertDialogContent>
+              </AlertDialog>
+              <button
+                type="button"
+                onClick={() => approve([...selected])}
+                disabled={disabled}
+                data-testid="sms-approve-selected"
+                className="min-h-11 flex-1 rounded-xl bg-accent px-4 text-sm font-semibold text-accent-foreground hover:bg-accent/90 disabled:opacity-40"
+              >
+                Add {selected.size} selected
+              </button>
+            </div>
           </div>
         </div>
       )}

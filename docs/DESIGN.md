@@ -863,7 +863,7 @@ Settings sub-page (`/settings/sms-import`, PRD FR-10, D13). Built from the page 
 4. **Possible match** box inside a row (warning tint, icon plus text): "Looks like "{note}" ({amount}, {date}) that you already added." with **Same entry** (link the SMS to it) and **Add as new**.
 5. **Empty state**: "Nothing to review".
 6. **Matched to entries you added (N)**: collapsible list showing which entry each SMS was matched to ("Entry was deleted" if it is gone), each with **Undo**, which returns the SMS to To review.
-7. **Sticky bar** above the bottom navigation while rows are selected: **Add N selected**, busy while saving.
+7. **Sticky bar** above the bottom navigation while rows are selected: **Ignore N** (secondary; confirmation "Ignore N SMS?") and **Add N selected** (primary). The page adds bottom space while the bar shows, so the last row stays reachable.
 
 After an automatic sync that finds new SMS, a toast says "N bank SMS to review" with a **Review** action. A failed automatic save shows a destructive toast. Nothing is shown while the app is locked.
 

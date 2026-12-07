@@ -106,6 +106,29 @@ describe('SMS import screens', () => {
     expect(saved[0]).toMatchObject({ amount: 230, categoryId: 'transport', sourceSmsFingerprint: 'fp-b' });
   });
 
+  it('ignores selected SMS after confirmation, adds nothing, and keeps the rest', async () => {
+    localStorage.setItem('financial-clarity:sms-pending', JSON.stringify([
+      pending({ fingerprint: 'fp-a' }),
+      pending({ fingerprint: 'fp-b', merchant: 'UBER', amount: 230 }),
+      pending({ fingerprint: 'fp-c', merchant: 'ZEPTO', amount: 120 }),
+    ]));
+    renderWithProviders(<SmsImport />);
+
+    fireEvent.click(within(screen.getByTestId('sms-row-fp-b')).getByTestId('sms-select'));
+    fireEvent.click(within(screen.getByTestId('sms-row-fp-c')).getByTestId('sms-select'));
+    fireEvent.click(screen.getByTestId('sms-ignore-selected'));
+    expect(screen.getByRole('alertdialog').textContent).toContain('Ignore 2 SMS?');
+    await act(async () => { fireEvent.click(screen.getByTestId('sms-ignore-selected-confirm')); });
+
+    expect(screen.getByTestId('sms-notice').textContent).toContain('Ignored 2 SMS.');
+    expect(screen.queryByTestId('sms-row-fp-b')).toBeNull();
+    expect(screen.queryByTestId('sms-row-fp-c')).toBeNull();
+    expect(screen.getByTestId('sms-row-fp-a')).toBeTruthy();
+    expect(screen.queryByTestId('sms-approve-bar')).toBeNull();
+    expect(JSON.parse(localStorage.getItem('financial-clarity:sms-dismissed') ?? '[]')).toEqual(['fp-b', 'fp-c']);
+    expect(JSON.parse(localStorage.getItem('financial-clarity:transactions') ?? '[]')).toHaveLength(1);
+  });
+
   it('flags a possible duplicate and links it to the existing entry instead of adding one', async () => {
     const manual = { id: 'manual-1', type: 'expense', amount: 640, categoryId: 'groceries', note: 'Weekly shop', date: today };
     localStorage.setItem('financial-clarity:transactions', JSON.stringify([legacyTransaction, manual]));

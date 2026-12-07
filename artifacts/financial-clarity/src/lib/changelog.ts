@@ -32,6 +32,13 @@ export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
     date: '2026-12-06',
     version: '1.0.0',
     changes: [
+      { kind: 'new', text: 'In SMS import, select several bank SMS and tap Ignore to drop them all at once.' },
+    ],
+  },
+  {
+    date: '2026-12-06',
+    version: '1.0.0',
+    changes: [
       { kind: 'new', text: 'Screenshots of the app are allowed again. To block them, turn on Block screenshots in Profile \u2192 Security.' },
     ],
   },

@@ -87,6 +87,42 @@ test('[NAV-002] SMS import opens from Settings and the old SMS route shows Not F
   await expect(page.getByTestId('sms-empty')).toBeVisible();
 });
 
+test('[SMS-UI-001] ignore several bank SMS at once after confirming', async ({ page }) => {
+  await blockGoogleAuthNetwork(page);
+  await page.addInitScript(() => {
+    if (sessionStorage.getItem('seeded')) return;
+    sessionStorage.setItem('seeded', '1');
+    localStorage.setItem('financial-clarity:onboarding-complete', 'e2e');
+    const d = new Date();
+    const today = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    const item = (fingerprint: string, merchant: string, amount: number) => ({
+      smsId: fingerprint, fingerprint, senderId: 'HDFCBK', amount, direction: 'debit', merchant, accountTail: '1111',
+      paymentMethod: 'bank', txnRef: null, timestamp: Date.now(), dateISO: today, suggestedCategoryId: null,
+      reason: 'purchase', rawBody: 'Synthetic SMS',
+    });
+    localStorage.setItem('financial-clarity:sms-pending', JSON.stringify([
+      item('e2e-a', 'TEST SHOP A', 101), item('e2e-b', 'TEST SHOP B', 202), item('e2e-c', 'TEST SHOP C', 303),
+    ]));
+  });
+
+  await page.goto('/settings/sms-import');
+  await page.getByTestId('sms-row-e2e-b').getByTestId('sms-select').check();
+  await page.getByTestId('sms-row-e2e-c').getByTestId('sms-select').check();
+  await expect(page.getByTestId('sms-ignore-selected')).toHaveText('Ignore 2');
+  await expect(page.getByTestId('sms-approve-selected')).toBeInViewport();
+
+  await page.getByTestId('sms-ignore-selected').click();
+  await expect(page.getByRole('alertdialog')).toContainText('Ignore 2 SMS?');
+  await page.getByTestId('sms-ignore-selected-confirm').click();
+
+  await expect(page.getByTestId('sms-notice')).toHaveText(/Ignored 2 SMS\./);
+  await expect(page.getByTestId('sms-approve-bar')).toHaveCount(0);
+  await expect(page.locator('[data-testid^="sms-row-"]')).toHaveCount(1);
+  await page.reload();
+  await expect(page.locator('[data-testid^="sms-row-"]')).toHaveCount(1);
+  await expect(page.getByTestId('sms-row-e2e-a')).toBeVisible();
+});
+
 test('[TXN-001] reject invalid amounts and persist a valid expense', async ({
   page,
 }) => {
